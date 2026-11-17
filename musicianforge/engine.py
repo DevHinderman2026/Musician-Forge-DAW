@@ -32,6 +32,7 @@ import numpy as np
 
 from . import arpeggiator, audiotracks, effects, latency
 from . import automation as automation_module
+from .limiter import SafetyLimiter, WORKED_LEVEL
 from .song import AUDIO_RATE, Note
 from .startfade import StartFade
 from .timeline import PPQ
@@ -457,8 +458,16 @@ class Engine:
         self.metronome_volume = 0.7
         self.count_in_bars = 1
         self.master_gain = 1.0
-        self.keep_levels = False       # exports: keep each block's frame levels before the clip (self.levels)
+        self.keep_levels = False       # exports: keep each block's frame levels before the limiter (self.levels)
         self.levels = None
+        # the safety limiter (0.9.15, limiter.py): keeps the mix under full scale instead of cutting it off flat.
+        # Audio settings can turn it off (settings "safety_limiter"); then the mix is cut off at full scale as before.
+        self.limiter = SafetyLimiter(sample_rate)
+        self.limiter_on = True
+        # while the limiter turns the mix down by more than limiter.WORKED_DB: how loud each track was there
+        # ({track id: level}, the loudest moment), so the words after Stop can name the loudest tracks; the session
+        # empties it when playing starts
+        self.loud_tracks = {}
         self.record_offset_seconds = 0.0     # notes from the musical keyboard
         self.audio_offset_seconds = 0.0      # recordings from the microphone
         self.stop_at_end = True
@@ -726,8 +735,12 @@ class Engine:
             self._probe_clicks(out, frames)
         if not np.isfinite(out).all():
             self._silence_bad_numbers(out)
-        if self.keep_levels:          # (exports) how loud each frame was before full scale cut it off
+        if self.keep_levels:          # (exports) how loud each frame was before the limiter or full scale
             self.levels = np.max(np.abs(out), axis=1) if out.ndim > 1 else np.abs(out)
+        if self.limiter_on:
+            if self.data.mix and len(out) and float(np.abs(out).max()) > WORKED_LEVEL:
+                self._note_loud_tracks(frames)
+            self.limiter.process(out)
         np.clip(out, -1.0, 1.0, out=out)
         self._clock += frames
         self.blocks_processed += 1
@@ -898,6 +911,20 @@ class Engine:
         out[:, 0] += left
         out[:, 1] += right
         self._gains = end_gains
+
+    def _note_loud_tracks(self, frames):
+        """The limiter is about to turn this block down by more than limiter.WORKED_DB: keep how loud each track is in
+        it (its channel's own sound at its volume and pan, before its effects: near enough to name the loudest), the
+        loudest moment of each, in self.loud_tracks."""
+        planar = self._planar[:, :frames]
+        for channel, mix in self.data.mix.items():
+            rows = planar[2 * channel:2 * channel + 2]
+            if not rows.size:
+                continue
+            level = float(max(np.abs(rows[0]).max() * self._gains[2 * channel],
+                              np.abs(rows[1]).max() * self._gains[2 * channel + 1]))
+            if level > self.loud_tracks.get(mix.track_id, 0.0):
+                self.loud_tracks[mix.track_id] = level
 
     def _rest_quiet_effects(self, rows, frames, index):
         """Rest the reverb and chorus of channels that have been silent (their own sound and their reverb's) for a
@@ -1804,7 +1831,7 @@ def fade_gains(positions, end, length):
 
 def render_offline(song, synth, sample_rate=48000, block_frames=4096, tail_seconds=3.0,
                    progress=None, cancelled=None, audio_loader=None, until_silent=False, take_loader=None,
-                   notes_by_track=None, fade_seconds=0.0, on_levels=None):
+                   notes_by_track=None, fade_seconds=0.0, on_levels=None, limiter=True):
     """Yield blocks of the whole song: from bar 1 to the end of its last section (or its last
     note, whichever is later), plus a tail so reverb and held notes can ring out.
 
@@ -1814,8 +1841,9 @@ def render_offline(song, synth, sample_rate=48000, block_frames=4096, tail_secon
     now and then; if `cancelled()` returns True the export stops.
     fade_seconds: a fade-out over the song's last seconds, ending where the song ends (Russell, 21 Oct 2026); the
     whole song fades when it is shorter. Everything after the end is silent, so there is no ring-out with it.
-    on_levels(levels): called before each block is yielded with how loud each of its frames was before full scale
-    cut it off (a block is never louder than full scale; this says by how much it would have been).
+    on_levels(levels): called before each block is yielded with how loud each of its frames was before the safety
+    limiter or full scale (a block is never louder than full scale; this says by how much it would have been).
+    limiter: the safety limiter keeps the export under full scale (0.9.15); False cuts it off at full scale.
     """
     if fade_seconds > 0:
         tail_seconds, until_silent = 0.0, False
@@ -1824,6 +1852,7 @@ def render_offline(song, synth, sample_rate=48000, block_frames=4096, tail_secon
     engine.metronome_on = False
     engine.stop_at_end = False
     engine.keep_levels = on_levels is not None
+    engine.limiter_on = bool(limiter)
     engine.set_data(PlaybackData(song, sample_rate, audio_loader, take_loader=take_loader,
                                  notes_by_track=notes_by_track))
     engine.play(0)

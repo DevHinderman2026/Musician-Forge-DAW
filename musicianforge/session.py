@@ -25,6 +25,8 @@ from . import audioloops
 from . import chords as chords_module
 from . import keyboard_map as km
 from .engine import PlaybackData, render_offline
+from . import limiter as limiter_module
+from . import micsetup
 from .quantize import quantize_notes
 from .session_automation import AutomationMixin
 from .session_music import MusicMixin
@@ -571,6 +573,7 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         self.notify("song")
 
     def _sync_engine(self):
+        self._limiter_said_db = None      # the song changed: the limiter's words may be said again (limiter_words)
         self.engine.set_data(PlaybackData(self.song, self.engine.sample_rate, self.load_audio,
                                           take_loader=self._take_audio, effects_override=self._effect_preview,
                                           notes_by_track=self.all_sounding_notes()))
@@ -587,6 +590,40 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         self.engine.record_offset_seconds = s["record_offset_ms"] / 1000.0
         self.engine.audio_offset_seconds = s["microphone_offset_ms"] / 1000.0
         self.engine.master_gain = s["master_volume"] / 100.0
+        self.engine.limiter_on = bool(s["audio"].get("safety_limiter", True))
+
+    # -- the safety limiter's words after Stop (0.9.15; Russell, 16 Nov 2026: "After export and Stop") ---------------
+    def _limiter_start(self):
+        """Playing or recording starts: the limiter counts again from here."""
+        self.engine.limiter.reset_meter()
+        self.engine.loud_tracks = {}
+
+    def limiter_words(self):
+        """What to say after Stop when the safety limiter turned the mix down by more than limiter.WORKED_DB while it
+        played: how much, and the loudest tracks there, or "" (said once: again only when the song has changed since,
+        or the limiter turned it down 2 dB more than last time)."""
+        engine = self.engine
+        if not getattr(engine, "limiter_on", False):
+            return ""
+        most = float(engine.limiter.most_db)
+        if most <= limiter_module.WORKED_DB:
+            return ""
+        said = getattr(self, "_limiter_said_db", None)
+        if said is not None and most < said + 2.0:
+            return ""
+        self._limiter_said_db = most
+        db = exportcheck.whole_db(most)
+        loud = sorted(((self.song.track_by_id(tid), level) for tid, level in dict(engine.loud_tracks).items()
+                       if self.song.track_by_id(tid) is not None), key=lambda pair: -pair[1])
+        named = exportcheck._named(loud)
+        words = "The mix was too loud in places: the safety limiter turned it down by up to about {} dB".format(db)
+        if named:
+            labels = [exportcheck.track_label(t, self.song) for t in named]
+            names = labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
+            words += ". Turning {} down about {} dB would sound cleaner".format(names, db)
+        else:
+            words += ". Turning the loudest tracks down about {} dB would sound cleaner".format(db)
+        return words
 
     def _arp_settings(self):
         if not self.arp["on"]:
@@ -743,13 +780,14 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
             self.song.track_by_id(track_id).instrument = Instrument(preset.bank, preset.program, preset.name)
         self.announce("Instrument {}".format(preset.name))
 
-    def set_volume(self, track_id, volume, speak=True):
+    def set_volume(self, track_id, volume, speak=True, merge=False):
+        """merge: a run of moves of the track row's Volume slider is one undo step (0.9.15)."""
         volume = max(0, min(100, int(volume)))
         self._need_track(track_id)
         if self._writing():
             self.write_automation(track_id, ("volume", None, None), volume, speak)
             return
-        with self.edit("change volume"):
+        with self.edit("change volume", merge=merge, merge_key=("volume", track_id)):
             self.song.track_by_id(track_id).volume = volume
         if speak:
             self.announce("Volume {}".format(volume))
@@ -764,13 +802,14 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         self.set_volume(track_id, track.volume + delta, speak=False)
         self.announce("Volume {}{}".format(self.song.track_by_id(track_id).volume, self._lane_note(track, "volume")))
 
-    def set_pan(self, track_id, pan, speak=True):
+    def set_pan(self, track_id, pan, speak=True, merge=False):
+        """merge: a run of moves of the track row's Pan slider is one undo step (0.9.15)."""
         pan = max(-100, min(100, int(pan)))
         self._need_track(track_id)
         if self._writing():
             self.write_automation(track_id, ("pan", None, None), pan, speak)
             return
-        with self.edit("change pan"):
+        with self.edit("change pan", merge=merge, merge_key=("pan", track_id)):
             self.song.track_by_id(track_id).pan = pan
         if speak:
             self.announce("Pan {}".format(self.song.track_by_id(track_id).pan_description()))
@@ -977,6 +1016,7 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         self._region_play_start = None
         self.new_write_pass()
         self.engine.set_region(*self._plan_region(tick, recording=False))
+        self._limiter_start()
         self.engine.play(tick)
         if self._pref("announce_play_start"):
             self.announce("Play")
@@ -1001,6 +1041,9 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         # end (until the fifth review of 25 Oct 2026 the playhead was pulled in first, to "Bar 8, beat 4.999"); past
         # the end, the start of the last bar, as _clamp_playhead does everywhere
         self._clamp_playhead()
+        limited = self.limiter_words() if speak else ""     # (a Stop you hear; not a quiet stop before something else)
+        if limited:
+            self._stop_words.append(limited)
         if speak:
             self.announce(". ".join(["Stopped, {}".format(self.describe_position(self._playhead))]
                                     + self._stop_words))
@@ -1052,6 +1095,7 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
             plan = self._plan_region(tick, recording=True)
             self._take["loop"] = plan[0]
             self.engine.set_region(*plan)
+            self._limiter_start()
             self.engine.record(track.id, tick, kind)
             if speak:
                 bars = self.engine.count_in_bars
@@ -1281,6 +1325,9 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         else:
             self._playhead = self.song.song_end_tick()
             self.announce("End of song, stopped. {}".format(self.describe_position(self._playhead)))
+        limited = self.limiter_words()
+        if limited:
+            self.announce(limited, interrupt=False)
         self.engine.locate(self._playhead)
         self.notify("transport")
 
@@ -1928,7 +1975,26 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
             return False
         self._chunks_at_start = self.audio_input.chunks
         self._start_monitoring(track)
+        self._tell_built_in_once()
         return True
+
+    BUILT_IN_WORDS = ("Recording with the computer's built-in microphone. If it sounds quiet, Options, Audio settings, "
+                      "Set the microphone level sets it while you sing.")
+
+    def _tell_built_in_once(self):
+        """Before the first recording with a built-in microphone whose level was never set: say so, once (0.9.15;
+        Russell, 16 Nov 2026: "Tell them once"), then record as normal."""
+        mic, settings = self.audio_input, self.settings
+        if settings is None or mic is None or not getattr(mic, "built_in", False):
+            return
+        if settings["built_in_microphone_told"]:
+            return
+        name = micsetup.resolve_name(mic.host_api, mic.device_name)
+        if micsetup.saved_level(settings, micsetup.key(mic.host_api, name)) is not None:
+            return
+        settings["built_in_microphone_told"] = True
+        settings.save()
+        self.announce(self.BUILT_IN_WORDS, interrupt=False)
 
     def _start_monitoring(self, track):
         """Hear the microphone while recording, when the track asks for it: the low-latency way when Audio
@@ -1946,11 +2012,15 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
 
             left, right = (0.0, 0.0) if track.mute else track_gains("audio", track.volume, track.pan)
             master = self.engine.master_gain
+            mic = self.audio_input
+            built_in = bool(getattr(mic, "built_in", False))
+            # (0.9.15) raw sound for this kind of microphone, and its own level, as recording has them
+            level = float(getattr(mic, "gain", 1.0) or 1.0)
             try:
                 monitor = self.low_latency_factory(output_name=audio.get("device_name", ""),
                                                    input_name=audio.get("input_device", ""),
-                                                   raw=audio.get("raw_microphone", True), stereo=track.stereo,
-                                                   gains=(left * master, right * master))
+                                                   raw=micsetup.raw_for(audio, built_in), stereo=track.stereo,
+                                                   gains=(left * master * level, right * master * level))
                 description = monitor.start()
             except (lowlatency.Unavailable, OSError) as exc:
                 log.info("Low-latency hearing yourself is not available: %s", exc)
@@ -4200,7 +4270,8 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
             shutil.rmtree(folder, ignore_errors=True)
         log.info("Exported tracks: %s (%d WAV files, %.1f seconds)", path, len(made), seconds)
         return {"path": path, "cancelled": False, "seconds": seconds, "peak": peak, "files": len(made),
-                "tracks": [t.name for t in tracks], "distorted": distorted, "fade": fade_seconds}
+                "tracks": [t.name for t in tracks], "distorted": distorted, "fade": fade_seconds,
+                "limited": self.safety_limiter_on()}
 
     def describe_track_export(self, result):
         """What to say when tracks have gone out on their own: the file, where, what is in it, how long."""
@@ -4218,7 +4289,7 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         message += self._fade_words(result)
         if result.get("distorted"):
             # where, how much, and which (Russell, 21 Oct 2026: specific, so you know where to listen)
-            message += exportcheck.tracks_words(result["distorted"], self.song)
+            message += exportcheck.tracks_words(result["distorted"], self.song, limited=bool(result.get("limited")))
         elif result["peak"] >= exportcheck.CLIP_LEVEL:
             message += DISTORTION_WORDS.format("track" if result["files"] == 1 else "tracks")
         return message
@@ -4290,10 +4361,11 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
             raise
         peak = 0.0
         stopped = False
-        clips = exportcheck.ClipFinder(sample_rate)
+        limited = self.safety_limiter_on()
+        clips = exportcheck.ClipFinder(sample_rate, limiter_module.WORKED_LEVEL if limited else exportcheck.CLIP_LEVEL)
         written = [0]
 
-        def levels_heard(levels):            # before full scale cuts it off, so it says how much too loud
+        def levels_heard(levels):            # before the limiter or full scale, so it says how much too loud
             clips.add(levels, written[0])
             written[0] += len(levels)
         try:
@@ -4303,7 +4375,7 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
                                         take_loader=lambda t, r, repeat=0: self._take_audio(
                                             t, r, song.timeline, repeat),
                                         notes_by_track=notes_by_track, fade_seconds=fade_seconds,
-                                        on_levels=levels_heard):
+                                        on_levels=levels_heard, limiter=limited):
                 peak = max(peak, float(abs(block).max()))
                 writer.write(block)
             stopped = bool(cancelled and cancelled())
@@ -4322,7 +4394,8 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         if stopped:
             writer.abort()
             log.info("%s export cancelled: %s", fmt.upper(), path)
-            return {"path": path, "cancelled": True, "seconds": 0.0, "peak": peak, "clips": [], "loud_tracks": None}
+            return {"path": path, "cancelled": True, "seconds": 0.0, "peak": peak, "clips": [], "loud_tracks": None,
+                    "limited": limited}
         try:
             writer.close()
         except m4a.M4AError as exc:
@@ -4341,11 +4414,18 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
             if stage is not None:
                 stage("Finding the loud tracks")
             loud = self._loud_tracks(song, notes_by_track, windows, fade_seconds, progress, cancelled)
-            log.info("Export distorts at %d places, up to %.1f dB; loudest tracks there: %s", len(windows),
-                     exportcheck.decibels_over(max(w[2] for w in windows)),
+            log.info("Export %s at %d places, up to %.1f dB; loudest tracks there: %s",
+                     "was turned down by the safety limiter" if limited else "distorts", len(windows),
+                     (exportcheck.limited_db if limited else exportcheck.decibels_over)(max(w[2] for w in windows)),
                      ", ".join("{} {:.2f}".format(t.name, level) for t, level in (loud or [])))
         return {"path": path, "cancelled": False, "seconds": seconds, "peak": peak, "clips": windows,
-                "loud_tracks": loud, "fade": fade_seconds}
+                "loud_tracks": loud, "fade": fade_seconds, "limited": limited}
+
+    def safety_limiter_on(self):
+        """Whether the safety limiter is on (Audio settings; on when there are no settings), 0.9.15."""
+        if self.settings is None:
+            return True
+        return bool(self.settings["audio"].get("safety_limiter", True))
 
     def _loud_tracks(self, song, notes_by_track, windows, fade_seconds, progress=None, cancelled=None):
         """Each track you can hear, played on its own up to the last place the mix distorts, measured there:
@@ -4406,7 +4486,8 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         if result.get("clips"):
             # where, how much, and the loudest tracks there (Russell, 21 Oct 2026). Only track volumes: the master
             # volume in Preferences is not used by exports (10 Oct 2026)
-            message += exportcheck.song_words(result["clips"], self.song, result.get("loud_tracks"))
+            message += exportcheck.song_words(result["clips"], self.song, result.get("loud_tracks"),
+                                              limited=bool(result.get("limited")))
         elif result["peak"] >= exportcheck.CLIP_LEVEL:
             message += DISTORTION_WORDS.format("song")
         return message

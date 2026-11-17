@@ -8,7 +8,7 @@ and every change is spoken or shown in a text box you can read.
 
 import wx
 
-from .. import chords, player_pieces, players, theory
+from .. import audiotracks, chords, player_pieces, players, theory
 from .. import player_variations as pv
 from ..session_music import FOLLOW_CHOICES, FOLLOW_NAMES, HandMadeSteps
 from ..timeline import MAX_NUMERATOR
@@ -852,6 +852,7 @@ class PlayerEditorDialog(wx.Dialog):
             return
         before = self.settings()["variation"]
         self.session.turn_words = None
+        self.session.intensity_words = None
         self.change(style=self.player.styles[self.style.GetSelection()].key)
         settings = self.settings()
         words = []
@@ -861,6 +862,9 @@ class PlayerEditorDialog(wx.Dialog):
         turns = getattr(self.session, "turn_words", None)
         if turns:                   # the ride and the hi-hat take turns in the new style too (the review, 25 Oct 2026)
             words.append(turns)
+        intensity = getattr(self.session, "intensity_words", None)
+        if intensity:               # metal and hard rock at Intensity 100, or back to 60 (0.9.15)
+            words.append(intensity)
         if words:
             # after the Style list's own reading of the new style, not over it (screen reader audit D3)
             say_after(self.session.announce, ". ".join(words))
@@ -1099,9 +1103,18 @@ class PieceSettingsDialog(wx.Dialog, _RegionWindow):
                 names[self.partner_key], names[self.piece.key], names[self.partner_key]))
             form.add_wide(self.partner)
         self.pattern = form.add("Pattern", choice_ctrl, choices=[])
-        self.numbers["busy"] = form.add(
-            "Complexity of this {} in percent (50 as the style plays it; more is busier)".format(
-                "part" if self.part else "piece"), slider_ctrl, value=player_pieces.BUSY_DEFAULT)
+        # No Complexity of its own any more (0.9.15; Russell, 16 Nov 2026: "remove the complexity for the individual kit
+        # pieces ... just be able to switch the pattern of the kit piece ... a drummer has 2 hands"; the other
+        # players' part too). The region's Complexity still decides how busy the whole player is. A piece or part
+        # given its own Complexity in an older version keeps playing that way, says so here, and can be put back
+        # to play as the style does (his choice).
+        self.busy_note = self.busy_reset = None
+        if full["busy"] != player_pieces.BUSY_DEFAULT:
+            self.busy_note = form.add("Complexity from an older version", wx.TextCtrl, value="",
+                                      style=wx.TE_READONLY | wx.TE_MULTILINE, size=(460, 40))
+            self.busy_reset = wx.Button(self, label="Play this {} as the st&yle does".format(
+                "part" if self.part else "piece"))
+            form.add_wide(self.busy_reset)
         kind = self.piece.kind
         # Each kind's own extras come from player_pieces.EXTRAS (the model says which a piece has; 0.9.8: the Hi-hat
         # is the hand, closed and open sounds in one piece, with How open the hi-hat is; the Hi-hat pedal, the foot,
@@ -1174,6 +1187,8 @@ class PieceSettingsDialog(wx.Dialog, _RegionWindow):
             self.partner.Bind(wx.EVT_CHECKBOX, lambda e: self.change_partner(self.partner.GetValue()))
         self.steps_button.Bind(wx.EVT_BUTTON, lambda e: self._run(self.open_steps))
         self.clear_button.Bind(wx.EVT_BUTTON, lambda e: self._run(self.back_to_pattern))
+        if self.busy_reset is not None:
+            self.busy_reset.Bind(wx.EVT_BUTTON, lambda e: self._run(self.play_as_the_style_does))
         self.Bind(wx.EVT_CHAR_HOOK, self.on_char_hook)
         self.fill()
         (self.checks.get("on") or self.pattern).SetFocus()
@@ -1230,7 +1245,7 @@ class PieceSettingsDialog(wx.Dialog, _RegionWindow):
             about = self.session.describe_piece(self.track_id, self.index, self.piece.key)
             if full["steps"]:
                 about += (". Your steps set its rhythm and each step's loudness{}{}".format(
-                              "" if self.part else ", so Pattern, Complexity, Time and Ghost notes are dimmed until "
+                              "" if self.part else ", so Pattern, Time and Ghost notes are dimmed until "
                                                    "Back to the pattern",
                               "; Loudness now changes only what comes by itself (fills, and crashes where the region "
                               "starts and after fills)" if self.own_loudness else ""))
@@ -1277,6 +1292,21 @@ class PieceSettingsDialog(wx.Dialog, _RegionWindow):
                 self.steps_button.SetFocus()            # about to be dimmed: keep the focus somewhere useful
             for key, ctrl in controls.items():
                 ctrl.Enable(key not in decided and not (key == "ghost_level" and full.get("ghosts") == "none"))
+            if self.busy_note is not None:
+                what = "part" if self.part else "piece"
+                if full["busy"] != player_pieces.BUSY_DEFAULT:
+                    words = ("This {} has its own Complexity of {} percent from an older version, so it plays {} than "
+                             "the style does.".format(what, full["busy"],
+                                                      "busier" if full["busy"] > player_pieces.BUSY_DEFAULT
+                                                      else "simpler"))
+                else:
+                    words = "This {} plays as the style does.".format(what)
+                if self.busy_note.GetValue() != words:
+                    self.busy_note.SetValue(words)
+                old_busy = full["busy"] != player_pieces.BUSY_DEFAULT
+                if not old_busy and self.busy_reset.HasFocus():
+                    self.busy_note.SetFocus()           # about to be dimmed: keep the focus somewhere useful
+                self.busy_reset.Enable(old_busy and not (full["steps"] and not self.part))
             self.steps_button.Enable(self.has_sounds())
             if not full["steps"] and self.clear_button.HasFocus():
                 self.steps_button.SetFocus()            # it is about to be dimmed: keep the focus somewhere useful
@@ -1329,6 +1359,14 @@ class PieceSettingsDialog(wx.Dialog, _RegionWindow):
         with StepPatternDialog(self, self.session, self.track_id, self.index, self.piece.key) as dlg:
             self.run_modal(dlg)
         self.steps_button.SetFocus()
+
+    def play_as_the_style_does(self):
+        """The piece or part's Complexity from an older version goes: it plays as the style does (0.9.15)."""
+        self.busy_note.SetFocus()                       # the button is dimmed once it is done
+        words = self.session.update_piece(self.track_id, self.index, self.piece.key, speak=False,
+                                          busy=player_pieces.BUSY_DEFAULT)
+        self.fill()
+        say_after(self.session.announce, words)
 
     def back_to_pattern(self):
         self.steps_button.SetFocus()                    # Back to the pattern is dimmed once the steps are gone
@@ -1639,16 +1677,25 @@ class StepPatternDialog(wx.Dialog, _RegionWindow):
 # a region's trim and loop settings
 # ----------------------------------------------------------------------
 class RegionSettingsDialog(wx.Dialog):
-    """Where a region starts and ends (trim), and how many times it plays in a row (loop)."""
+    """A region's settings in one window (0.9.15; Russell, 16 Nov 2026: "everything that should go into the region
+    setting ... a lot of the settings are scattered and I think that's gonna make it harder for users"; he chose one
+    window): its name, Mute, where it starts (moving the whole region), where it starts and ends (trim), how many
+    times it plays in a row (loop), and for ordinary notes Transpose and a Quantize button; for a recording, which take
+    plays and its gain. Single notes are still edited in the event list (Enter on the region)."""
 
     # After OK, what the change says first ("Trimmed") is said while this window is still open, and the window closes
     # this long after it: the screen reader stops speaking when the focus moves, and the focus then goes back to the
     # Regions list, which reads the region's new line (Russell, 25 Oct 2026: "Trimmed" first, then the line, once).
     SAY_BEFORE_CLOSING_MS = 600
 
-    def __init__(self, parent, session, track_id, index):
+    TRANSPOSE_RANGE = 48           # semitones either way (four octaves)
+
+    def __init__(self, parent, session, track_id, index, quantize=None):
+        """quantize(): opens the Quantize window for this region (the project window's), or None for no button."""
         super().__init__(parent, title="Region settings: {}".format(session.region_name(track_id, index)))
         self.session = session
+        self.track_id, self.index = track_id, index
+        self.quantize = quantize
         # apply(): set by the project window. Makes the change from what is typed when OK is pressed, while the
         # window is still open, and returns (what it made, words to say before the window closes, or None); raises
         # ValueError in words when the song refuses it. Without it, OK just closes the window.
@@ -1658,17 +1705,34 @@ class RegionSettingsDialog(wx.Dialog):
         tl = session.song.timeline
         start, end = session.region_span(track_id, index)
         loops = session.region_loops(track_id, index)
-        audio = session.song.track_by_id(track_id).is_audio
+        track = session.song.track_by_id(track_id)
+        audio = track.is_audio
+        region = session.regions_of(track_id)[index]
+        self.is_audio = audio
+        self.is_player = (not audio) and bool(getattr(region, "player", None))
         form = Form(self)
         start_bar, start_beat = _bar_and_beat(tl, start)
         end_bar, end_beat = _bar_and_beat(tl, end)
-        self.start_bar = form.add("Starts at bar", spin_ctrl, min_value=1, max_value=9999, value=start_bar)
-        self.start_beat = form.add("Starts at beat", DecimalField, min_value=1, max_value=LAST_BEAT, value=start_beat,
-                                   step=1, decimals=2)
-        self.end_bar = form.add("Ends at bar (where the next part begins)", spin_ctrl, min_value=1, max_value=9999,
-                                value=end_bar)
-        self.end_beat = form.add("Ends at beat", DecimalField, min_value=1, max_value=LAST_BEAT, value=end_beat, step=1,
-                                 decimals=2)
+        self.name = None
+        if not audio:                  # (a recording is named by where it starts)
+            self.shown_name = region.name or ""
+            self.name = form.add("Region name (empty uses the track's name)", wx.TextCtrl, value=self.shown_name)
+        self.mute = wx.CheckBox(self, label="Mute this region")
+        self.mute.SetValue(bool(region.mute))
+        form.add_wide(self.mute)
+        # where the whole region starts (Move region, 0.9.15): its music moves with it, its length stays
+        self.move_bar = form.add("Move the whole region: starts at bar", spin_ctrl, min_value=1, max_value=9999,
+                                 value=start_bar)
+        self.move_beat = form.add("Move the whole region: starts at beat", DecimalField, min_value=1,
+                                  max_value=LAST_BEAT, value=start_beat, step=1, decimals=2)
+        self.shown_move = (start_bar, float(start_beat))
+        self.start_bar = form.add("Trim: starts at bar", spin_ctrl, min_value=1, max_value=9999, value=start_bar)
+        self.start_beat = form.add("Trim: starts at beat", DecimalField, min_value=1, max_value=LAST_BEAT,
+                                   value=start_beat, step=1, decimals=2)
+        self.end_bar = form.add("Trim: ends at bar (where the next part begins)", spin_ctrl, min_value=1,
+                                max_value=9999, value=end_bar)
+        self.end_beat = form.add("Trim: ends at beat", DecimalField, min_value=1, max_value=LAST_BEAT, value=end_beat,
+                                 step=1, decimals=2)
         self.shown_span = (_tick_from(tl, start_bar, start_beat, "Starts at"),
                            _tick_from(tl, end_bar, end_beat, "Ends at"))
         self.times = form.add("Plays this many times in a row", spin_ctrl, min_value=1, max_value=999,
@@ -1676,16 +1740,83 @@ class RegionSettingsDialog(wx.Dialog):
         self.until_next = wx.CheckBox(self, label="Loop until the next region (or the end of the song)")
         self.until_next.SetValue(loops == 0)
         form.add_wide(self.until_next)
+        self.transpose = self.quantize_button = self.take = self.gain = None
+        if not audio and not self.is_player:
+            self.transpose = form.add("Transpose every note, in semitones (0 leaves them; 12 is an octave up)",
+                                      spin_ctrl, min_value=-self.TRANSPOSE_RANGE, max_value=self.TRANSPOSE_RANGE,
+                                      value=0)
+            if quantize is not None:
+                self.quantize_button = wx.Button(self, label="&Quantize the notes...")
+                form.add_wide(self.quantize_button)
+        if audio:
+            takes = ["Take {}, {}".format(i + 1, audiotracks.describe_seconds(t.frames))
+                     for i, t in enumerate(region.takes)]
+            self.take = form.add("Take that plays", choice_ctrl, choices=takes, selection=region.active)
+            self.take.Enable(len(takes) > 1)
+            self.shown_take = region.active
+            self.gain = form.add("Gain in dB ({:g} to {:g}, 0 leaves it as recorded)".format(
+                audiotracks.GAIN_MIN_DB, audiotracks.GAIN_MAX_DB), spin_ctrl,
+                min_value=int(audiotracks.GAIN_MIN_DB), max_value=int(audiotracks.GAIN_MAX_DB),
+                value=int(round(region.gain_db)))
+            self.shown_gain = int(round(region.gain_db))
         note = ("Trimming a recording changes which part of it plays; nothing is cut from the file, so you can "
                 "lengthen it again." if audio else
                 "Notes outside the new start and end are removed (Control+Z brings them back). A rhythm player fills "
                 "whatever length it has.")
+        note += " Move or trim, not both at once. Single notes are edited in the event list (Enter on the region)."
         form.add_wide(note_text(self, note))
         finish_dialog(self, form.grid)
         self.until_next.Bind(wx.EVT_CHECKBOX, lambda e: self.times.Enable(not self.until_next.GetValue()))
         self.times.Enable(loops != 0)
+        if self.quantize_button is not None:
+            self.quantize_button.Bind(wx.EVT_BUTTON, lambda e: self.on_quantize())
         self.Bind(wx.EVT_BUTTON, self.on_ok, id=wx.ID_OK)       # OK, and Enter (the default button)
-        self.start_bar.SetFocus()
+        (self.name or self.mute).SetFocus()
+
+    def on_quantize(self):
+        """The Quantize window for this region's notes (its own undo step); this window stays open. Quantizing can
+        move notes before the region's start, which can make a region of its own there: this window then follows its
+        own region to its new place in the list (the review of 17 Nov 2026: OK changed the new region instead)."""
+        regions = self.session.regions_of(self.track_id)
+        mine = regions[self.index] if 0 <= self.index < len(regions) else None
+        name, start = (getattr(mine, "name", None), getattr(mine, "start", None)) if mine is not None else (None, None)
+        try:
+            self.quantize(self.index)
+        except ValueError as exc:
+            show_error(self, str(exc))
+        regions = self.session.regions_of(self.track_id)
+        found = next((i for i, r in enumerate(regions) if r is mine), None)
+        if found is None and start is not None:          # (the song was rebuilt: the same name nearest where it was)
+            same = [i for i, r in enumerate(regions) if getattr(r, "name", None) == name] or list(range(len(regions)))
+            found = min(same, key=lambda i: abs(regions[i].start - start), default=None)
+        if found is not None:
+            self.index = found
+        try:
+            self.quantize_button.SetFocus()
+        except RuntimeError:
+            pass
+
+    def get_changes(self):
+        """What else was changed besides the trim and the loop (each None, or 0 for Transpose, when left as shown):
+        {"name", "mute", "move" ((bar, beat) the whole region starts at), "transpose", "take", "gain_db"}."""
+        tl = self.session.song.timeline
+        changes = {"name": None, "mute": None, "move": None, "transpose": 0, "take": None, "gain_db": None}
+        region = self.session.regions_of(self.track_id)[self.index]
+        if self.name is not None and self.name.GetValue().strip() != (region.name or "").strip():
+            changes["name"] = self.name.GetValue().strip()
+        if self.mute.GetValue() != bool(region.mute):
+            changes["mute"] = self.mute.GetValue()
+        moved = (self.move_bar.GetValue(), float(self.move_beat.GetValue()))
+        if moved != self.shown_move:
+            _tick_from(tl, moved[0], moved[1], "Move the whole region")      # (a beat the bar lacks: refused here)
+            changes["move"] = moved
+        if self.transpose is not None:
+            changes["transpose"] = int(self.transpose.GetValue())
+        if self.take is not None and max(0, self.take.GetSelection()) != self.shown_take:
+            changes["take"] = max(0, self.take.GetSelection())
+        if self.gain is not None and int(self.gain.GetValue()) != self.shown_gain:
+            changes["gain_db"] = float(self.gain.GetValue())
+        return changes
 
     def on_ok(self, event):
         """OK: the change is made now, while the window is open. A change the song refuses (a trim over the next

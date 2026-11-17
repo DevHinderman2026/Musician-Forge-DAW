@@ -426,6 +426,15 @@ class MusicMixin:
         self.turn_words = None
         if settings["style"] != old_style and settings["player"] == "anvil":
             self.turn_words = self._turns_after_a_change(before, settings)
+        # 0.9.15: metal and hard rock drummers at Intensity 100, and back to 60 when leaving them untouched; an
+        # Intensity moved by hand is the user's own
+        intensity_note = ""
+        if "intensity" in changes:
+            settings.pop("intensity_auto", None)
+        else:
+            intensity_note = players.intensity_after_style_change(settings, old_style)
+        # for the player editor, which says them after the Style list's own reading (as turn_words)
+        self.intensity_words = intensity_note.strip().rstrip(".") or None
         merge = len(changes) == 1 and next(iter(changes)) in COALESCE
         what = SETTING_WORDS.get(next(iter(changes)), "settings") if len(changes) == 1 else "settings"
         label = "{} {}".format(players.PLAYERS[settings["player"]].name, what)
@@ -436,7 +445,7 @@ class MusicMixin:
                 target.note_regions[index].player = settings
                 if new_patch is not None:
                     target.instrument = Instrument(*new_patch)
-        text = self.player_summary(track_id, index) + patch_note + reset_note
+        text = self.player_summary(track_id, index) + patch_note + reset_note + intensity_note
         if speak:
             self.announce(text)
         return text
@@ -1230,6 +1239,7 @@ class MusicMixin:
         self.new_write_pass()
         self.engine.locate(start)
         self.engine.set_region(None, end, None)
+        self._limiter_start()
         self.engine.play(start)
         self.notify("transport")
 

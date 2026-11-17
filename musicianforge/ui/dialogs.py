@@ -7,7 +7,7 @@ import os
 
 import wx
 
-from .. import audiotracks, instruments, player_pieces, projects, theory
+from .. import audiotracks, instruments, micsetup, player_pieces, projects, theory
 from ..exportcheck import FADE_SECONDS_DEFAULT, FADE_SECONDS_RANGE
 from ..quantize import DEFAULT_GRID, GRID_NAMES, grid_ticks
 from ..song import Note
@@ -211,15 +211,9 @@ class TrackSettingsDialog(wx.Dialog):
         else:
             self.instrument_button = wx.Button(self, label="Instrument: {}".format(track.instrument.name))
             form.add_wide(self.instrument_button)
-        self.volume = form.add("Volume (percent)", slider_ctrl, value=track.volume, min_value=0, max_value=100)
-        self.pan = form.add("Pan (left -100 to right 100)", slider_ctrl, value=track.pan,
-                            min_value=-100, max_value=100)
-        self.mute = wx.CheckBox(self, label="Mute")
-        self.mute.SetValue(track.mute)
-        form.add_wide(self.mute)
-        self.solo = wx.CheckBox(self, label="Solo")
-        self.solo.SetValue(track.solo)
-        form.add_wide(self.solo)
+        # Volume, Pan, Mute and Solo are next to the Tracks list now, not here (0.9.15; Russell, 16 Nov 2026: a track
+        # "should have their settings next to them instead of going to the track settings option itself"; he chose
+        # one place each)
         # Kit piece loudness (0.9.7; Russell, 23 Oct 2026: "adjusting the loudness of the ride, the hi-hat, that will
         # all move to the track settings for that rhythm player specific track"): the drummer's own mix on this track,
         # one slider per kit piece, on any track with a drummer, in every project (Russell, 23 Oct 2026, 4:52 AM: "for
@@ -246,9 +240,7 @@ class TrackSettingsDialog(wx.Dialog):
     def get_values(self):
         if not self.name.GetValue().strip():
             raise ValueError("A track needs a name")
-        values = {"name": self.name.GetValue().strip(), "preset": self.preset,
-                  "volume": self.volume.GetValue(), "pan": self.pan.GetValue(),
-                  "mute": self.mute.GetValue(), "solo": self.solo.GetValue()}
+        values = {"name": self.name.GetValue().strip(), "preset": self.preset}
         if self.is_audio:
             values.update(stereo=self.stereo.GetValue(), monitor=self.monitor.GetValue())
         if self.kit_levels:
@@ -1564,7 +1556,7 @@ class AudioSettingsDialog(wx.Dialog):
     BLOCKS = [128, 256, 512, 1024]
 
     def __init__(self, parent, settings, outputs, inputs=None, test_microphone=None, measure_delay=None,
-                 check_low_latency=None):
+                 check_low_latency=None, set_level=None, is_built_in=None, resolve_name=None):
         """outputs and inputs: [(host_api_name, [device names])] from audio.list_outputs() and list_inputs().
         test_microphone(host_api, device_name, done): listens for a moment, then calls done(message).
         measure_delay(host_api, device_name, done): plays clicks and listens, then calls
@@ -1572,8 +1564,13 @@ class AudioSettingsDialog(wx.Dialog):
         check_low_latency(output name, microphone name): what Windows offers for low-latency hearing yourself,
         in words (0.9.1; only reads).
 
-        The Raw microphone sound check box takes effect at once (so the test and the measurement use it);
-        the project window puts it back if the window is cancelled."""
+        set_level(host_api, device_name, done) (0.9.15): Set the microphone level listens for a few seconds, then
+        calls done(words, decibels or None). is_built_in(host_api, device_name): whether the chosen microphone is the
+        computer's own; resolve_name(host_api, device_name): its own name ("" for the Windows default's).
+
+        The Raw microphone sound check box and the Microphone level take effect at once (so the test and the
+        measurement use them); the project window puts them back if the window is cancelled. Raw sound is set for
+        the kind of microphone chosen: built-in ones (settings "raw_built_in") or the rest ("raw_microphone")."""
         super().__init__(parent, title="Audio settings")
         self.settings = settings
         self.outputs = outputs or [("Windows WASAPI", [])]
@@ -1581,6 +1578,10 @@ class AudioSettingsDialog(wx.Dialog):
         self.test_microphone = test_microphone
         self.measure_delay = measure_delay
         self.check_low_latency = check_low_latency
+        self.set_level = set_level
+        self.is_built_in = is_built_in or (lambda host_api, device_name: False)
+        self.resolve_name = resolve_name or (lambda host_api, device_name: device_name)
+        self._built_in = False
         audio = settings["audio"]
         form = Form(self)
         apis = [api for api, _ in self.outputs]
@@ -1589,10 +1590,19 @@ class AudioSettingsDialog(wx.Dialog):
                             choices=apis, selection=api_index)
         self.device = form.add("Output device", choice_ctrl, choices=[])
         self.microphone = form.add("Microphone (for audio tracks)", choice_ctrl, choices=[])
-        self.raw_check = wx.CheckBox(self, label="Raw microphone sound: Windows noise reduction and other microphone "
-                                                 "processing off (best for music; WASAPI only)")
-        self.raw_check.SetValue(bool(audio.get("raw_microphone", True)))
+        # 0.9.15: what kind of microphone it is, in words (Russell, 16 Nov 2026: Musician Forge recognizes the
+        # computer's built-in microphone), its own level, and a button that sets the level while you sing
+        self.mic_kind = form.add("This microphone", text_ctrl, value="", style=wx.TE_READONLY | wx.TE_MULTILINE,
+                                 size=(-1, 50))
+        self.raw_check = wx.CheckBox(self, label="Raw microphone sound for this microphone: Windows noise reduction "
+                                                 "and other processing off (best for instruments; WASAPI only)")
         form.add_wide(self.raw_check)
+        low, high = micsetup.MICROPHONE_LEVEL_RANGE
+        self.level = form.add("Microphone level in dB (0 is as Windows sends it, up to {} louder)".format(high),
+                              slider_ctrl, value=0, min_value=low, max_value=high)
+        self.level_button = wx.Button(self, label="&Set the microphone level (sing for {} seconds)".format(
+            micsetup.LEVEL_TEST_SECONDS))
+        form.add_wide(self.level_button)
         self.test_button = wx.Button(self, label="&Test the microphone")
         form.add_wide(self.test_button)
         self.test_result = form.add("Microphone test result", text_ctrl,
@@ -1622,11 +1632,18 @@ class AudioSettingsDialog(wx.Dialog):
         self.low_latency_result = form.add("Low-latency check result", text_ctrl,
                                            value="Not checked yet. The check only reads what Windows offers.",
                                            style=wx.TE_READONLY | wx.TE_MULTILINE, size=(-1, 60))
+        # the safety limiter (0.9.15): keeps playback and exports from distorting when the mix is too loud
+        self.limiter_check = wx.CheckBox(self, label="Safety limiter: keep playback and exports from distorting when "
+                                                     "the mix gets too loud (recommended)")
+        self.limiter_check.SetValue(bool(audio.get("safety_limiter", True)))
+        form.add_wide(self.limiter_check)
         finish_dialog(self, form.grid)
         self.api.Bind(wx.EVT_CHOICE, lambda e: self._fill_devices("", ""))
         self.device.Bind(wx.EVT_CHOICE, lambda e: self._devices_changed())
         self.microphone.Bind(wx.EVT_CHOICE, lambda e: self._devices_changed())
         self.raw_check.Bind(wx.EVT_CHECKBOX, lambda e: self._raw_changed())
+        self.level.Bind(wx.EVT_SLIDER, lambda e: self._level_changed())
+        self.level_button.Bind(wx.EVT_BUTTON, lambda e: self.run_level())
         self.test_button.Bind(wx.EVT_BUTTON, lambda e: self.run_test())
         self.measure_button.Bind(wx.EVT_BUTTON, lambda e: self.run_measurement())
         self.low_latency_button.Bind(wx.EVT_BUTTON, lambda e: self.run_low_latency_check())
@@ -1640,6 +1657,7 @@ class AudioSettingsDialog(wx.Dialog):
         self._measured = {}           # pair -> what was measured for it in this window (kept on OK)
         self._fill_devices(audio["device_name"], audio["input_device"])
         self.test_button.Enable(test_microphone is not None)
+        self.level_button.Enable(set_level is not None)
         self.measure_button.Enable(measure_delay is not None)
         self.low_latency_button.Enable(check_low_latency is not None)
         self.api.SetFocus()
@@ -1664,10 +1682,72 @@ class AudioSettingsDialog(wx.Dialog):
     def pair_key(self):
         return device_pair_key(self.api.GetStringSelection(), self.chosen_output(), self.chosen_microphone())
 
+    def microphone_key(self):
+        """The name the chosen microphone's level is remembered under (micsetup.key)."""
+        api = self.api.GetStringSelection()
+        return micsetup.key(api, self.resolve_name(api, self.chosen_microphone()))
+
+    def _microphone_changed(self):
+        """Another microphone (or driver): say what kind it is, and show its raw sound and its level (0.9.15)."""
+        api = self.api.GetStringSelection()
+        try:
+            self._built_in = bool(self.is_built_in(api, self.chosen_microphone()))
+        except Exception:  # noqa: BLE001 - not known: treated as a microphone of its own
+            self._built_in = False
+        raw = micsetup.raw_for(self.settings["audio"], self._built_in)
+        if self.raw_check.GetValue() != raw:
+            self.raw_check.SetValue(raw)
+        if self._built_in:
+            words = ("The computer's built-in microphone. Windows' processing is on for it unless Raw microphone "
+                     "sound is checked: that makes a built-in microphone louder and clearer for singing.")
+        else:
+            words = ("A microphone of its own (not built into the computer). Raw microphone sound keeps held notes "
+                     "and instruments from being cut by Windows' noise reduction.")
+        if self.mic_kind.GetValue() != words:
+            self.mic_kind.SetValue(words)
+        level = micsetup.saved_level(self.settings, self.microphone_key()) or 0
+        if self.level.GetValue() != level:
+            self.level.SetValue(level)
+
+    def _level_changed(self):
+        key = self.microphone_key()
+        if self.level.GetValue() or micsetup.saved_level(self.settings, key) is not None:
+            micsetup.remember_level(self.settings, key, self.level.GetValue())   # (a level never set stays unset)
+
+    def run_level(self):
+        """Set the microphone level: listen while the user sings, then set the level from the loudest moment."""
+        if self.set_level is None:
+            return
+        self.test_result.SetValue("Listening for {} seconds. Sing or play as loud as you will when recording.".format(
+            micsetup.LEVEL_TEST_SECONDS))
+        self.test_result.SetFocus()
+        self.level_button.Enable(False)
+        self._level_key = self.microphone_key()          # the level found is for this microphone
+        try:
+            self.set_level(self.api.GetStringSelection(), self.chosen_microphone(), self.show_level_result)
+        except (ValueError, RuntimeError, OSError) as exc:
+            self.test_result.SetValue(str(exc))
+            self.level_button.Enable(True)
+            self._say(str(exc))
+
+    def show_level_result(self, message, db):
+        try:
+            if db is not None and getattr(self, "_level_key", None) not in (None, self.microphone_key()):
+                db = None                     # another microphone was chosen while it listened: its level stays
+                message += " Another microphone was chosen meanwhile, so its level was left as it was."
+            if db is not None:
+                self.level.SetValue(db)
+                self._level_changed()
+            self.test_result.SetValue(message)
+            self.level_button.Enable(True)
+        except RuntimeError:  # the dialog closed while it was listening
+            pass
+
     def _devices_changed(self):
         """Another output or microphone: use the delay measured for that pair, or say to measure it."""
         from .. import audio as audio_module
 
+        self._microphone_changed()
         notes = []
         key = self.pair_key()
         known = remembered_offset(self.settings, key)
@@ -1700,7 +1780,7 @@ class AudioSettingsDialog(wx.Dialog):
         self._shown_offset, self._offset_source = value, source
 
     def _raw_changed(self):
-        self.settings["audio"]["raw_microphone"] = self.raw_check.GetValue()
+        micsetup.set_raw_for(self.settings["audio"], self._built_in, self.raw_check.GetValue())
         self.measure_result.SetValue("Raw microphone sound is {}. Test the microphone, and measure the recording "
                                      "delay again: Windows' processing takes time of its own.".format(
                                          "on" if self.raw_check.GetValue() else "off"))
@@ -1715,7 +1795,7 @@ class AudioSettingsDialog(wx.Dialog):
         self.test_button.Enable(False)
         try:
             self.test_microphone(self.api.GetStringSelection(), self.chosen_microphone(), self.show_test_result)
-        except (ValueError, RuntimeError) as exc:
+        except (ValueError, RuntimeError, OSError) as exc:
             self.show_test_result(str(exc))
             self._say(str(exc))   # the box has the focus, but its new words are not read by themselves
 
@@ -1786,8 +1866,12 @@ class AudioSettingsDialog(wx.Dialog):
         audio["device_name"] = self.chosen_output()
         audio["input_device"] = self.chosen_microphone()
         audio["block_frames"] = self.BLOCKS[self.block.GetSelection()]
-        audio["raw_microphone"] = self.raw_check.GetValue()
+        micsetup.set_raw_for(audio, self._built_in, self.raw_check.GetValue())
         audio["low_latency_monitoring"] = self.low_latency.GetValue()
+        audio["safety_limiter"] = self.limiter_check.GetValue()
+        key = self.microphone_key()
+        if self.level.GetValue() or micsetup.saved_level(self.settings, key) is not None:
+            micsetup.remember_level(self.settings, key, self.level.GetValue())   # (a level never set stays unset)
         self.settings["record_offset_ms"] = record_offset
         self.settings["microphone_offset_ms"] = offset
         for key, measured in self._measured.items():       # every pair measured here, the chosen one last

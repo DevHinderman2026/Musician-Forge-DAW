@@ -1,5 +1,58 @@
 # Musician Forge release notes
 
+## 0.9.15 (17 November 2026, in testing)
+
+To install this version: if 0.9.14 or any earlier version is on your computer, remove it first (run Remove Musician
+Forge in its folder; your projects in Documents, Musician Forge Songs, are kept), then follow the steps under
+Installing this version in 0.9.14, below, with this version's zip file.
+
+### New features and improvements
+
+- Recording with the computer's built-in microphone. Musician Forge now recognizes a laptop's or tablet's own
+  microphone (Windows says whether a microphone is built in, or connected by USB or Bluetooth), and Options, Audio
+  settings says so under "This microphone".
+- Musician Forge's own Microphone level, in Audio settings: up to 30 dB louder, remembered for each microphone.
+  "Set the microphone level" listens for five seconds while you sing, then sets the level so your loudest singing
+  reaches about -10 dB. A safety limiter keeps a boosted microphone from distorting. Windows settings are not
+  changed.
+- A built-in microphone starts with Windows' own processing on (Raw microphone sound off for it), which makes a
+  built-in microphone louder and clearer for singing. Every other microphone keeps raw sound, as before; the check box
+  changes it for the kind of microphone chosen.
+- The first time you record with a built-in microphone whose level has never been set, Musician Forge says so once,
+  and where the level is set, then records as normal.
+- A safety limiter on playback and exports keeps the mix from distorting when several instruments play loud
+  together: it turns down only the loud moments, smoothly, and leaves a quieter mix exactly as it was. It can be
+  turned off in Audio settings. When it had to turn the mix down by more than about 3 dB, Musician Forge says so
+  after Stop and after an export, with how much and the loudest tracks to turn down.
+- New projects start their tracks at volume 70 instead of 80, so three or four instruments playing held chords
+  stay under full volume. Projects saved before keep 80 for the tracks you add to them.
+- Metal and hard rock drummers start at Intensity 100 in every region you make. Changing a region's style to metal
+  or hard rock sets Intensity 100 too ("Intensity 100"); changing it to another style puts it back to 60 if you had
+  not changed it yourself ("Intensity back to 60"). As in every style, the hi-hat opens from Intensity 70 when its
+  How open the hi-hat is says by intensity. Older regions keep their Intensity.
+- A kit piece's window, and the part's window of the bass, keys, synth and guitar players, no longer has a
+  Complexity of its own: the region's Complexity decides how busy the player is, and each piece's Pattern says what
+  it plays. A piece given its own Complexity in an older version keeps playing that way, its window says so, and
+  "Play this piece as the style does" puts it back.
+- New patterns: the swing pattern on the Hi-hat, and the ride bell on the "and" of every beat.
+- Mute, Solo, Volume and Pan for the selected track are right after the Tracks list, one Tab away, and follow the
+  track you are on. They left Track settings and the Track group. M, S and the bracket keys in the Tracks list still
+  work, and moving a slider several times in a row is one undo step.
+- Region settings holds a region's settings in one window: its name, Mute, Move the whole region, the trim, the
+  loop, and for notes Transpose and "Quantize the notes"; for a recording, its take and gain. Every change in it is
+  one undo step. Enter on a recording opens it too. Single notes are still edited in the event list.
+- The Edit group keeps Undo, Redo, Select, Select or unselect, Select all, Cut, Copy, Paste, Duplicate and Delete.
+  Go to bar is in the Transport group, and Quantize in Region settings (Control+Q and Control+G still work). The
+  Region group keeps Open region, Split, Join, Region settings, Reforge and New rhythm player region (M and F2 in the
+  Regions list still mute and rename).
+
+### Bug fixes
+
+- Three or more instruments playing together could distort: the mix was cut off flat at full volume.
+- A built-in microphone could record too quietly to use: raw sound skipped the step that makes a built-in microphone
+  array loud, and Musician Forge had no level of its own. The microphone test and the warning after a very quiet
+  recording now point to Set the microphone level.
+
 ## 0.9.14 (13 November 2026, in testing)
 
 Important for testers: the installer of 0.9.13 and earlier could fail without a word. If any earlier version of

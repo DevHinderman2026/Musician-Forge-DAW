@@ -304,9 +304,18 @@ def valid_strips(raw):
 # compat.py, with the steps that open older files; they are imported above so song.SongFileError stays where it was.
 
 
+# A new track's volume (0.9.15; Russell, 16 Nov 2026: "quieter starting levels for new tracks in new projects", with
+# the safety limiter): 70 in projects made from 0.9.15 on, 2.3 dB quieter than 80, so three or four instruments
+# playing held chords stay under full scale. A project saved before keeps 80 for the tracks added to it, so an
+# older song's new tracks match its others.
+NEW_TRACK_VOLUME = 70
+OLD_TRACK_VOLUME = 80
+
+
 class Song:
     def __init__(self, title="Untitled", timeline=None):
         self.title = title
+        self.track_volume = NEW_TRACK_VOLUME      # the volume a track added to this song starts at (from_dict: saved)
         self.timeline = timeline or Timeline()
         self.tracks = []
         self.sections = [Section()]
@@ -325,7 +334,7 @@ class Song:
         if len(self.tracks) >= MAX_TRACKS:
             raise ValueError("A song can have up to {} tracks".format(MAX_TRACKS))
         track = Track(id=self._next_id, name=name or "Track {}".format(self._next_id),
-                      instrument=instrument or Instrument())
+                      instrument=instrument or Instrument(), volume=self.track_volume)
         self._next_id += 1
         if index is None:
             self.tracks.append(track)
@@ -514,6 +523,7 @@ class Song:
             "ppq": PPQ,
             "title": self.title,
             "next_track_id": self._next_id,
+            "track_volume": self.track_volume,
             "timeline": self.timeline.to_dict(),
             "sections": [[sec.length, sec.automatic, sec.name] for sec in self.sections],
             "chords": [c.to_list() for c in self.chords],
@@ -607,6 +617,8 @@ class Song:
             if len(ids) != len(set(ids)):
                 raise SongFileError("The song file has two tracks with the same number")
             song._next_id = max([int(data.get("next_track_id", 1))] + [i + 1 for i in ids])
+            # (0.9.15) a project saved before has none: its new tracks start at 80, as its others did
+            song.track_volume = _track_volume(data.get("track_volume", OLD_TRACK_VOLUME))
             song.place = _valid_place(data.get("place"))
             song.strips = valid_strips(data.get("strips"))
         except SongFileError:
@@ -689,6 +701,13 @@ class Song:
 
 def _clamp(value, low, high):
     return max(low, min(high, value))
+
+
+def _track_volume(raw):
+    """A saved new-track volume (0 to 100), or OLD_TRACK_VOLUME for anything that is not a number."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw != raw or raw in (float("inf"), float("-inf")):
+        return OLD_TRACK_VOLUME
+    return _clamp(int(round(raw)), 0, 100)
 
 
 def _valid_region(raw):

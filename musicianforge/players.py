@@ -278,6 +278,20 @@ def style_label(player, style):
     return "{}: {}".format(style.group, style.name) if style.group else style.name
 
 
+# Metal and hard rock drummers start at full Intensity (0.9.15; Russell, 16 Nov 2026: "the metal drummers and hard
+# rock drummers, every region that's created, intensity should always start out at 100% intensity"). A region made
+# with one of these styles, or changed to one, gets Intensity 100 and "intensity_auto" (the 100 was Musician Forge's,
+# not the user's); changed to another style with that 100 untouched, it goes back to 60 (DEFAULTS). Moving Intensity
+# by hand takes "intensity_auto" away. Regions saved before keep the Intensity they have.
+LOUD_DRUM_STYLES = ("metal", "hard_rock")
+LOUD_INTENSITY = 100
+
+
+def starts_loud(player_key, style_key):
+    """Whether a region of this player and style starts at LOUD_INTENSITY."""
+    return player_key == "anvil" and style_key in LOUD_DRUM_STYLES
+
+
 def new_settings(player_key, style_key=None):
     """A rhythm player region's settings, starting from a style's defaults."""
     player = PLAYERS[player_key]
@@ -286,9 +300,32 @@ def new_settings(player_key, style_key=None):
                 "swing_note": natural_swing_note(player.key, style.key), "follow": style.follow,
                 "follow_track": None}
     settings.update(DEFAULTS)
+    if starts_loud(player.key, style.key):
+        settings["intensity"] = LOUD_INTENSITY
+        settings["intensity_auto"] = True
     settings["rules"] = RULES
     settings["pieces"] = {}
     return settings
+
+
+def intensity_after_style_change(settings, old_style):
+    """A drummer region's style has just changed from old_style (settings has the new one): Intensity 100 for metal
+    and hard rock, and back to 60 when leaving them with that 100 untouched. Changes settings; returns what to say
+    (" Intensity 100." or " Intensity back to 60.") or ""."""
+    if settings["player"] != "anvil" or settings["style"] == old_style:
+        return ""
+    if starts_loud("anvil", settings["style"]):
+        if settings["intensity"] == LOUD_INTENSITY:
+            return ""                    # already 100: the user's own 100 stays theirs, an automatic one stays automatic
+        settings["intensity"] = LOUD_INTENSITY
+        settings["intensity_auto"] = True
+        return " Intensity {}.".format(LOUD_INTENSITY)
+    if starts_loud("anvil", old_style) and settings.get("intensity_auto") and settings["intensity"] == LOUD_INTENSITY:
+        settings.pop("intensity_auto", None)
+        settings["intensity"] = DEFAULTS["intensity"]
+        return " Intensity back to {}.".format(DEFAULTS["intensity"])
+    settings.pop("intensity_auto", None)
+    return ""
 
 
 def _whole(value, low, high, default):
@@ -311,6 +348,10 @@ def clean_settings(raw):
     for key, (low, high) in SETTING_RANGES.items():
         if key in raw:
             settings[key] = _whole(raw[key], low, high, settings[key])
+    # (0.9.15) kept only while it is true and Intensity is still the 100 it gave: a region saved before has none
+    settings.pop("intensity_auto", None)
+    if raw.get("intensity_auto") is True and settings["intensity"] == LOUD_INTENSITY:
+        settings["intensity_auto"] = True
     if "performance" in raw:
         settings["performance"] = _whole(raw["performance"], 1, MAX_PERFORMANCE, 1)
         settings["variation"] = _whole(raw.get("variation", 1), 1, variation_count(settings), 1)

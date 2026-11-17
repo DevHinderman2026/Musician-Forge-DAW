@@ -884,7 +884,10 @@ GENERIC = {
             ("disco", "disco sixteenths (open on the and of each beat)", {HAT: (_row("xxxxxxxxxxxxxxxx"), 74, "")}),
             ("open_offbeats", "open on the and of every beat", {OPEN_HAT: (_row("..x...x...x...x."), 88, "")}),
             ("open_and_of_four", "open on the and of four", {OPEN_HAT: (_row("..............x."), 88, "")}),
-            ("open_quarters", "open on every beat", {OPEN_HAT: (_row("x...x...x...x..."), 90, "")})],
+            ("open_quarters", "open on every beat", {OPEN_HAT: (_row("x...x...x...x..."), 90, "")}),
+            # 0.9.15 (Russell, 16 Nov 2026: switch a piece's pattern, "like the swing pattern on the ride"): the same
+            # one-hand rhythm on the closed hi-hat
+            ("swing", "the swing pattern", {HAT: (_row("x...x.x.x...x.x."), 82, "")})],
     # the foot (0.9.8): its first pattern is what the pedal plays by itself where the groove has no foot (pedal_rows)
     "pedal": [("pedal", "the foot pedal on two and four", {PEDAL: (_row("....x.......x..."), 78, "")}),
               ("beats", "the foot pedal on every beat", {PEDAL: (_row("x...x...x...x..."), 72, "")}),
@@ -901,7 +904,9 @@ GENERIC = {
              ("beats", "every beat", {RIDE: (_row("x...x...x...x..."), 86, "")}),
              ("sixteenths", "sixteenth notes", {RIDE: (_row("xxxxxxxxxxxxxxxx"), 76, "")}),
              ("swing", "the swing pattern", {RIDE: (_row("x...x.x.x...x.x."), 82, "")}),
-             ("bell", "the bell on every beat", {RIDE_BELL: (_row("x...x...x...x..."), 85, "")})],
+             ("bell", "the bell on every beat", {RIDE_BELL: (_row("x...x...x...x..."), 85, "")}),
+             # 0.9.15: the bell between the beats, one hand
+             ("bell_offbeats", "the bell on the and of every beat", {RIDE_BELL: (_row("..x...x...x...x."), 86, "")})],
     "hand_drums": [("tumbao", "a conga tumbao", {CONGA_MUTE: (_row("x...x...x...x..."), 80, ""),
                                                  CONGA_OPEN: (_row("......xx......xx"), 95, "")}),
                    ("bongos", "bongos in eighth notes", {BONGO_HIGH: (_row("x.x.x.x.x.x.x.x."), 72, ""),

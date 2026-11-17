@@ -237,8 +237,15 @@ def main(argv=None):
     autosave_dir = os.path.join(test_dir, "autosave") if test_dir else paths.autosave_dir()
     session = Session(engine, settings, synth_factory, speaker, synth.presets(), autosave_dir)
     microphone = AudioInput(engine)
-    microphone.configure(settings["audio"]["host_api"], settings["audio"]["input_device"],
-                         settings["audio"]["block_frames"], settings["audio"]["raw_microphone"])
+    # whether it is the computer's built-in microphone, raw sound for its kind, and its own level (0.9.15)
+    from . import micsetup
+
+    try:
+        micsetup.configure_input(microphone, settings)
+    except Exception:  # noqa: BLE001 - never stops Musician Forge from starting: the microphone as before
+        log.exception("Could not work out the microphone's settings")
+        microphone.configure(settings["audio"]["host_api"], settings["audio"]["input_device"],
+                             settings["audio"]["block_frames"], settings["audio"]["raw_microphone"])
     session.audio_input = microphone  # it opens only while recording an audio track or testing
     if not args.no_audio and not args.a11y_target:
         from . import lowlatency

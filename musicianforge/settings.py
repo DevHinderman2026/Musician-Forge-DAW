@@ -23,7 +23,17 @@ DEFAULTS = {
         "input_device": "",         # the microphone; empty = the Windows default input
         "raw_microphone": True,     # ask Windows for the raw microphone sound (no noise reduction), 0.9.1
         "low_latency_monitoring": False,  # hear yourself the low-latency way (Windows 10 and later), 0.9.1
+        # 0.9.15 (Russell, 16 Nov 2026): a computer's built-in microphone starts with Windows' processing on, which
+        # makes a built-in microphone array loud and clear; raw_microphone is for every other microphone
+        "raw_built_in": False,
+        "safety_limiter": True,     # the safety limiter on playback and exports (limiter.py), 0.9.15
     },
+    # Musician Forge's own microphone level, remembered for each microphone (0.9.15):
+    # [["host api|microphone name", decibels 0 to 30], ...] (a microphone not listed is at 0)
+    "microphone_levels": [],
+    # whether Musician Forge has said, before a first recording, that it records with the computer's built-in
+    # microphone and where its level is set (0.9.15; Russell: "tell them once")
+    "built_in_microphone_told": False,
     # Measure the recording delay, remembered for each pair of output and microphone (0.9.1):
     # [["host api|output|microphone", milliseconds], ...]
     "microphone_offsets": [],
@@ -130,7 +140,24 @@ def _offset_pairs(items):
     return pairs
 
 
-LIST_ITEMS = {"recent_files": _paths, "microphone_offsets": _offset_pairs}
+MICROPHONE_LEVEL_RANGE = (0, 30)      # decibels Musician Forge's microphone level adds (0.9.15)
+
+
+def _level_pairs(items):
+    """[["host api|microphone name", decibels], ...], each level within MICROPHONE_LEVEL_RANGE, leaving out anything
+    else (and a later copy of the same microphone)."""
+    low, high = MICROPHONE_LEVEL_RANGE
+    pairs, seen = [], set()
+    for item in items:
+        if isinstance(item, (list, tuple)) and len(item) == 2 and isinstance(item[0], str) and item[0] not in seen:
+            db = _number(item[1], whole=True)
+            if db is not None:
+                pairs.append([item[0], max(low, min(high, db))])
+                seen.add(item[0])
+    return pairs
+
+
+LIST_ITEMS = {"recent_files": _paths, "microphone_offsets": _offset_pairs, "microphone_levels": _level_pairs}
 
 
 class Between:

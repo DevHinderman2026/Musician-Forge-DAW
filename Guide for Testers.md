@@ -1,6 +1,6 @@
 # Musician Forge Guide for Testers
 
-For people trying Musician Forge 0.9.14 before its first release.
+For people trying Musician Forge 0.9.15 before its first release.
 
 Thank you for testing. Musician Forge is a music program for Windows made to work fully with screen readers (NVDA, JAWS and Narrator). This test version needs Python (see [Before you start: Python](#before-you-start-python)); the 1.0 release will have a normal installer and will not. This guide says how to install it, what to try in about an hour and a half, and how to send back what you found. Nothing here changes your Windows settings.
 
@@ -13,14 +13,14 @@ Every test is a step with its own heading, so with a screen reader you can move 
 
 Take the parts in order. The optional parts can be skipped.
 
-## Important for 0.9.14: remove older versions first
+## Important: remove older versions first
 
-The installer of 0.9.13 and earlier could fail without a word: a screen reader read only the window's name, "Musician Forge installer", and the window closed at the first key. Version 0.9.14 repairs that. If any earlier version of Musician Forge is on your computer, please remove it now and install 0.9.14 afresh:
+The installer of 0.9.13 and earlier could fail without a word: a screen reader read only the window's name, "Musician Forge installer", and the window closed at the first key. Version 0.9.14 repaired that. If any earlier version of Musician Forge is on your computer, 0.9.14 included, please remove it now and install 0.9.15 afresh:
 
 1. Close Musician Forge.
 2. In your old Musician Forge folder, run "Remove Musician Forge". Your projects are kept: they are in Documents, Musician Forge Songs. An older copy's window may say only its name, "Remove Musician Forge", and nothing more. It is waiting for you: press Y to remove, then Y to keep your settings (or N to remove them too), then any key to close the window.
 3. Delete the old Musician Forge folder, and the old zip file in your Downloads folder.
-4. Download and install 0.9.14, following Which copy to download and Installing below.
+4. Download and install 0.9.15, following Which copy to download and Installing below.
 
 ## Which copy to download
 
@@ -73,7 +73,7 @@ To update to a later test version, delete the old Musician Forge folder, extract
 
 ### Step 1.1: Tab through the project window
 
-**What to check:** Press Tab from the top of the project window and go all the way round: Tracks, Regions, the Musical keyboard, Show keyboard controls, the Transport, Track, Edit, Region, Song and Menus groups, and Status.
+**What to check:** Press Tab from the top of the project window and go all the way round: Tracks, the selected track's Mute, Solo, Volume and Pan, Regions, the Musical keyboard, Show keyboard controls, the Transport, Track, Edit, Region, Song and Menus groups, and Status.
 
 **What to expect:** Every control has a clear name, and each group says its name. The Menus group's buttons open the menus (File, Region, Track, Transport, Song, Keyboard, Options and Help).
 
@@ -81,7 +81,7 @@ To update to a later test version, delete the old Musician Forge folder, extract
 
 **What to check:** Press F6 a few times, then Shift+F6.
 
-**What to expect:** Each jump says where you are, for example "Track group, 9 buttons, 3 check boxes", and the jumps go round in a circle.
+**What to expect:** Each jump says where you are, for example "Track group, 9 buttons, 1 check box", and the jumps go round in a circle.
 
 ### Step 1.3: Jump straight to an area
 
@@ -303,9 +303,9 @@ To update to a later test version, delete the old Musician Forge folder, extract
 
 ### Step 8.1: Choose and test the microphone
 
-**What to check:** Open Options menu, Audio settings (the Options menu button in the Menus group, or Control+Shift+O). Choose the microphone and Test it.
+**What to check:** Open Options menu, Audio settings (the Options menu button in the Menus group, or Control+Shift+O). Choose the microphone, press Set the microphone level and sing for 5 seconds, then Test it.
 
-**What to expect:** It listens for 3 seconds while you speak, sing or play, then says what it heard.
+**What to expect:** "This microphone" says whether it is the computer's built-in microphone. Set the microphone level says the level it set. The test listens for 3 seconds while you speak, sing or play, then says what it heard.
 
 ### Step 8.2: Measure the recording delay
 
@@ -338,6 +338,98 @@ To update to a later test version, delete the old Musician Forge folder, extract
 **What to check:** Run Install or Update Musician Forge again, then Start Musician Forge and open one of your projects.
 
 **What to expect:** It opens and plays as before.
+
+## New in 0.9.15
+
+### Step AD.1: Mute, Solo, Volume and Pan next to the tracks
+
+**What to check:** In the Tracks list, choose a track, then press Tab once. Tab on through Mute, Solo, Volume and Pan, change the Volume with the arrow keys, then Shift+Tab back to the Tracks list and choose another track.
+
+**What to expect:** Right after the Tracks list come Mute, Solo, Volume and Pan for the track you are on, and they change to the other track's when you choose it. Moving Volume changes that track's volume (its line in the Tracks list says the new volume), and one Control+Z takes back all the moves you made in a row. Track settings no longer has Volume, Pan, Mute or Solo, and the Track group no longer has the Mute and Solo check boxes.
+
+### Step AD.2: Region settings in one window
+
+**What to check:** Record a few notes, then in the Regions list press Alt+Enter on the region. Type a name, check Mute this region, set Transpose every note to 2, and press OK. Then press Control+Z once.
+
+**What to expect:** As the window closes it says "Renamed, muted, transposed up 2 semitones", and the Regions list reads the region with its new name, muted. The notes are two semitones higher. One Control+Z takes back all three changes. The window also has Move the whole region, the trim, the loop, and "Quantize the notes".
+
+### Step AD.3: Moving a region from Region settings
+
+**What to check:** In Region settings, change "Move the whole region: starts at bar" to 3 and press OK. Then open it again, change both the move and the trim, and press OK.
+
+**What to expect:** The first time the region moves to bar 3 with its notes. The second time Musician Forge says to move or trim, not both at once, and the window stays open with what you typed.
+
+### Step AD.4: A recording's take and gain (optional, needs a recording)
+
+**What to check:** On an audio track, press Enter on a recording.
+
+**What to expect:** Region settings opens, with the take that plays and the gain, as well as Mute, moving, the trim and the loop.
+
+### Step AD.5: The Edit, Region and Transport groups
+
+**What to check:** Tab through the Transport, Edit and Region groups.
+
+**What to expect:** Go to bar is in the Transport group. The Edit group has Undo, Redo, Select, Select or unselect, Select all, Cut, Copy, Paste, Duplicate and Delete. The Region group has Open region, Split, Join, Region settings, Reforge and New rhythm player region. Control+Q (quantize) and Control+G (go to bar) still work, and M and F2 still mute and rename a region in the Regions list.
+
+### Step AD.6: A built-in microphone (only on a laptop or tablet without an external microphone)
+
+**What to check:** Open Options, Audio settings, with the computer's own microphone chosen (or Windows default, when that is the built-in one). Read "This microphone" and the Raw microphone sound check box.
+
+**What to expect:** "This microphone" says "The computer's built-in microphone." Raw microphone sound is not checked for it. With an external microphone chosen it says "A microphone of its own", and Raw microphone sound is checked.
+
+### Step AD.7: Set the microphone level
+
+**What to check:** In Audio settings, press Set the microphone level and sing for 5 seconds as loud as you will when recording. Press OK, record your voice on an audio track, and play it back.
+
+**What to expect:** It says "Microphone level set to" a number of decibels and where your loudest singing now reaches. Your recording is clearly loud enough, and loud notes do not crackle. Please tell us the number it set, and your computer's make and model.
+
+### Step AD.8: Told once about the built-in microphone
+
+**What to check:** On a computer whose level was never set (before Step AD.7, or after removing and reinstalling with your settings removed), record on an audio track with the built-in microphone. Then record again.
+
+**What to expect:** The first time it says "Recording with the computer's built-in microphone. If it sounds quiet, Options, Audio settings, Set the microphone level sets it while you sing." The second time it says nothing about it.
+
+### Step AD.9: Several instruments without distortion
+
+**What to check:** In a new project, add three instrument tracks (piano, strings and an organ, say), record held chords on each with the Chord strips layout at a high velocity, turn each track's Volume up to 100, and play them together. Then press Stop.
+
+**What to expect:** No crackle or harsh distortion when they play together. After Stop, Musician Forge may say "The mix was too loud in places: the safety limiter turned it down by up to about" some decibels, and which tracks to turn down. It says this once, until you change something.
+
+### Step AD.10: An export with the safety limiter
+
+**What to check:** Export that song as a WAV file (Control+E).
+
+**What to expect:** The export finishes without distortion. If the limiter had to work hard, the result says "The safety limiter turned the mix down at" the bars, by how much, and the loudest tracks there.
+
+### Step AD.11: New tracks start at volume 70
+
+**What to check:** In a new project, add a track and read its line in the Tracks list. Then open a project saved with an earlier version and add a track to it.
+
+**What to expect:** In the new project the track says "volume 70". In the older project the new track says "volume 80", like its other tracks.
+
+### Step AD.12: Metal and hard rock start at Intensity 100
+
+**What to check:** Add a rhythm player drummer with the Metal style, open its editor and read Intensity. Then change the style to Rock, then to Hard rock.
+
+**What to expect:** Intensity is 100. Changing to Rock says "Intensity back to 60", and changing to Hard rock says "Intensity 100". If you move Intensity yourself, a change of style away from metal or hard rock keeps your Intensity. As in every style, the hi-hat opens from Intensity 70 when you turn it on.
+
+### Step AD.13: No Complexity in a kit piece's window
+
+**What to check:** In a drummer's Kit pieces, press Enter on the Ride, and Tab through its window. Do the same with a bass player's part.
+
+**What to expect:** There is no Complexity slider: Pattern chooses what the piece plays. The region's Complexity, in the editor, still makes the whole player busier or simpler.
+
+### Step AD.14: New patterns
+
+**What to check:** In the Hi-hat's window choose the Pattern "The swing pattern", and in the Ride's window "The bell on the and of every beat". Play.
+
+**What to expect:** The hi-hat plays the jazz swing rhythm (one, two-and, three, four-and), and the ride bell plays between the beats. The drummer still never plays more than two things at once with the hands.
+
+### Step AD.15: An older project still sounds the same
+
+**What to check:** Open a project saved with 0.9.14 or earlier that has rhythm players, and play it. If one of its pieces had its own Complexity, open that piece's window.
+
+**What to expect:** It plays as it did, its drummers at the Intensity they had. A piece with its own Complexity says "This piece has its own Complexity of" a number "from an older version", and "Play this piece as the style does" puts it back to how the style plays it.
 
 ## New in 0.9.14
 
@@ -435,7 +527,7 @@ To update to a later test version, delete the old Musician Forge folder, extract
 
 ### Step AB.10: The Snare's own Complexity keeps the backbeat
 
-**What to check:** Add a rock drummer. In its Kit pieces, press Enter on the Snare, set its Complexity to 100 and close the window. Play.
+**What to check:** (From 0.9.15 a piece's window has no Complexity of its own, so this step needs a project saved with 0.9.13 or 0.9.14 whose Snare had its Complexity set to 100.) Open it and play the drummer.
 
 **What to expect:** Soft snare notes come in between the beats, and the snare on two and four is still clearly the loudest. Before 0.9.13 a snare as loud as the backbeat landed on nearly every eighth note, so the backbeat was lost.
 

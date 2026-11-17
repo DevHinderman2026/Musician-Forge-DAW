@@ -21,8 +21,11 @@ NAMED_WITHIN_DB = 6.0            # a track is named when it is within this of th
 
 
 class ClipFinder:
-    def __init__(self, sample_rate):
+    def __init__(self, sample_rate, threshold=CLIP_LEVEL):
+        """threshold: the level from which a moment counts: full scale (CLIP_LEVEL), or with the safety limiter on
+        (0.9.15) limiter.WORKED_LEVEL, where the limiter turns the mix down by more than limiter.WORKED_DB."""
         self.rate = sample_rate
+        self.threshold = float(threshold)
         self.spans = []          # [first frame, last frame, loudest level]
 
     def add(self, levels, start_frame):
@@ -31,7 +34,7 @@ class ClipFinder:
         if not len(levels):
             return
         level = np.max(np.abs(levels), axis=1) if levels.ndim > 1 else np.abs(levels)
-        over = np.nonzero(level >= CLIP_LEVEL)[0]
+        over = np.nonzero(level >= self.threshold)[0]
         if not len(over):
             return
         join = int(JOIN_SECONDS * self.rate)
@@ -107,37 +110,64 @@ def whole_db(db):
     return max(1, int(math.ceil(db - 1e-9)))
 
 
-def song_words(windows, song, loud_tracks=None):
+def limited_db(level):
+    """How many decibels the safety limiter turned a moment of this level down by (at least a tenth)."""
+    from .limiter import reduction_db
+
+    return max(0.1, reduction_db(level))
+
+
+def song_words(windows, song, loud_tracks=None, limited=False):
     """The warning for a song mixed into one file: where, how much, and the loudest tracks there.
-    loud_tracks: [(track, level there)], loudest first, or None when they were not measured."""
-    over = whole_db(decibels_over(max(loud for _s, _e, loud in windows)))
-    words = " It distorts at {}: up to about {} dB too loud there, so listen there.".format(
-        places_words(windows, song), over)
+    loud_tracks: [(track, level there)], loudest first, or None when they were not measured.
+    limited: the safety limiter was on (0.9.15): the windows are where it turned the mix down by more than
+    limiter.WORKED_DB, so nothing was cut off; the words say how much it turned the mix down instead."""
+    loudest = max(loud for _s, _e, loud in windows)
+    if limited:
+        over = whole_db(limited_db(loudest))
+        words = (" The safety limiter turned the mix down at {}: by up to about {} dB there, so it may sound squashed "
+                 "there.".format(places_words(windows, song), over))
+        fix, fix_all = "would sound cleaner", "would sound cleaner"
+    else:
+        over = whole_db(decibels_over(loudest))
+        words = " It distorts at {}: up to about {} dB too loud there, so listen there.".format(
+            places_words(windows, song), over)
+        fix, fix_all = "should fix it", "should fix it"
     named = _named(loud_tracks)
     if named:
         changes = ", ".join("{} from volume {} to {}".format(track_label(t, song), t.volume,
                                                              turned_down(t.volume, over)) for t in named)
-        words += " The loudest track{} there {} {}. Turning {} down about {} dB ({}) should fix it; export again to " \
+        words += " The loudest track{} there {} {}. Turning {} down about {} dB ({}) {}; export again to " \
                  "check.".format("s" if len(named) > 1 else "", "are" if len(named) > 1 else "is",
                                  _list_words([track_label(t, song) for t in named]),
                                  "them" if len(named) > 1 else "it", over,
-                                 changes)
+                                 changes, fix)
     else:
-        words += " Turning the loudest tracks down about {} dB should fix it; export again to check.".format(over)
+        words += " Turning the loudest tracks down about {} dB {}; export again to check.".format(over, fix_all)
     return words
 
 
-def tracks_words(found, song):
-    """The warning for tracks exported on their own: found [(track, windows)] of the files that distort."""
+def tracks_words(found, song, limited=False):
+    """The warning for tracks exported on their own: found [(track, windows)] of the files that distort (limited:
+    where the safety limiter turned them down by more than limiter.WORKED_DB, 0.9.15)."""
     parts = []
     for track, windows in found[:MOST_TRACKS]:
-        over = whole_db(decibels_over(max(loud for _s, _e, loud in windows)))
-        parts.append("{} at {}, up to about {} dB too loud (volume {} to {} fixes it)".format(
-            track_label(track, song), places_words(windows, song), over, track.volume,
-            turned_down(track.volume, over)))
+        loudest = max(loud for _s, _e, loud in windows)
+        if limited:
+            over = whole_db(limited_db(loudest))
+            parts.append("{} at {}, turned down by up to about {} dB (volume {} to {} would sound cleaner)".format(
+                track_label(track, song), places_words(windows, song), over, track.volume,
+                turned_down(track.volume, over)))
+        else:
+            over = whole_db(decibels_over(loudest))
+            parts.append("{} at {}, up to about {} dB too loud (volume {} to {} fixes it)".format(
+                track_label(track, song), places_words(windows, song), over, track.volume,
+                turned_down(track.volume, over)))
     more = len(found) - len(parts)
     if more:
         parts.append("{} more track{}".format(more, "" if more == 1 else "s"))
+    if limited:
+        return " The safety limiter: {}. Export again to check.".format("; ".join(parts))
     return " Distortion: {}. Export again to check.".format("; ".join(parts))
 
 

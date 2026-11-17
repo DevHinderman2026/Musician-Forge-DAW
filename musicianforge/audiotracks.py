@@ -139,12 +139,13 @@ def describe_level(peak, frames_heard, sample_rate=AUDIO_RATE, quiet=None):
     level = "{:.0f} dB".format(peak_db(peak)).replace("-0 dB", "0 dB")
     if peak >= 0.99:
         text = ("Too loud: it reached full volume ({}) and will sound distorted. "
-                "Move back, or turn the microphone level down in Windows sound settings.".format(level))
+                "Move back, or turn the Microphone level down.".format(level))
     elif peak < 0.003:
-        text = ("Very quiet: the loudest sound was {}. Move closer, or turn the microphone level up "
-                "in Windows sound settings.".format(level))
+        text = ("Very quiet: the loudest sound was {}. Set the microphone level makes it louder while you sing, "
+                "or move closer.".format(level))
     elif peak < 0.03:
-        text = "Quiet: the loudest sound was {}. Recording works, but a bit louder would be better.".format(level)
+        text = ("Quiet: the loudest sound was {}. Recording works, but a bit louder would be better: Set the "
+                "microphone level sets it while you sing.".format(level))
     else:
         text = "Good level: the loudest sound was {}.".format(level)
     if quiet is not None and peak >= 0.03 and peak_db(quiet) < NOISE_GATE_DB:
@@ -166,7 +167,8 @@ def recording_warning(audio):
         return ("The recording is silent. Windows may be blocking the microphone; "
                 "Options, Audio settings has a microphone test.")
     if peak < 0.003:
-        return "The recording is very quiet. Options, Audio settings has a microphone test."
+        return ("The recording is very quiet. Options, Audio settings, Set the microphone level makes the microphone "
+                "louder.")
     if peak >= 0.999:
         return "The recording reached full volume in places and may sound distorted."
     return ""

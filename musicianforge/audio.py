@@ -23,6 +23,7 @@ import time
 
 import numpy as np
 
+from .limiter import SafetyLimiter
 from .startfade import StartFade
 
 log = logging.getLogger("musicianforge.audio")
@@ -265,15 +266,33 @@ class AudioInput:
         self.levels = []           # during the microphone test: each piece's level (root mean square)
         self.testing = False
         self.start_fade = None     # the soft start after the microphone opens (startfade.py)
+        # 0.9.15 (micsetup.py): Musician Forge's own level for this microphone, in decibels (0: as Windows sends it),
+        # with a safety limiter after it so a boosted microphone never passes full scale; whether it is the
+        # computer's built-in microphone; and the loudest it was before the level (Set the microphone level)
+        self.gain_db = 0.0
+        self.built_in = False
+        self.raw_peak = 0.0
+        self.limiter = SafetyLimiter(SAMPLE_RATE)
 
-    def configure(self, host_api, device_name, block_frames=256, raw=None):
-        """Use another microphone from now on (it opens the next time it is needed)."""
+    def configure(self, host_api, device_name, block_frames=256, raw=None, gain_db=None, built_in=None):
+        """Use another microphone from now on (it opens the next time it is needed). gain_db: Musician Forge's own
+        level for it (None keeps the one it has); built_in: whether it is the computer's own microphone."""
         self.close()
         self.host_api, self.device_name, self.block_frames = host_api, device_name, int(block_frames)
         if raw is not None:
             self.raw = bool(raw)
+        if gain_db is not None:
+            self.gain_db = max(0.0, float(gain_db))
+        if built_in is not None:
+            self.built_in = bool(built_in)
+        self.limiter = SafetyLimiter(SAMPLE_RATE)
         name = device_name or "the Windows default microphone"
         self.description = "{} (not in use)".format(name)
+
+    @property
+    def gain(self):
+        """The level as a number to multiply by (1.0 at 0 dB)."""
+        return 10.0 ** (self.gain_db / 20.0) if self.gain_db > 0 else 1.0
 
     def ensure_open(self, channels=1):
         """Open the microphone if it is not open yet. channels: 1 for mono tracks, 2 for stereo."""
@@ -353,6 +372,10 @@ class AudioInput:
         if self.start_fade is not None:
             data = self.start_fade.apply(data)
         if len(data):
+            self.raw_peak = max(self.raw_peak, float(np.max(np.abs(data))))
+            if self.gain_db > 0:            # Musician Forge's own level, then the safety limiter (0.9.15)
+                data *= np.float32(self.gain)
+                self.limiter.process(data)
             self.peak = max(self.peak, float(np.max(np.abs(data))))
             self.frames_heard += len(data)
             if self.testing:
@@ -363,6 +386,7 @@ class AudioInput:
 
     def reset_peak(self):
         self.peak = 0.0
+        self.raw_peak = 0.0
         self.frames_heard = 0
         self.levels = []
 

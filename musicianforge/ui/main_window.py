@@ -40,7 +40,7 @@ import logging
 import os
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import wx
 
@@ -51,11 +51,12 @@ from ..song import MAX_TRACKS, NO_TRACK_YET, Instrument, SongFileError
 from ..session import default_song_file_name
 from ..timeline import TimelineError, format_number
 from .common import (SAY_AFTER_MS, ask_replace, ask_yes_no, ask_yes_no_cancel, enable_keeping_focus, fit_to_screen,
+                     slider_ctrl,
                      focused_window, list_target, say_after, show_error, show_info, show_items, silence_name)
 from .dialogs import (AudioSettingsDialog, ChangesDialog, EventListDialog, ExportAudioDialog, GoToBarDialog,
                       InstrumentDialog, MidiImportDialog, NewSongDialog, NewTrackDialog, OpenProjectDialog,
                       PreferencesDialog, QuantizeDialog,
-                      RecordingDialog, RecordingsDialog, SaveProjectDialog, SectionsDialog, SectionSettingsDialog,
+                      RecordingsDialog, SaveProjectDialog, SectionsDialog, SectionSettingsDialog,
                       TextInputDialog, TextViewDialog, TrackSettingsDialog)
 from .effects_dialogs import EffectsDialog
 from .automation_dialogs import AutomationDialog
@@ -327,6 +328,7 @@ class MainFrame(wx.Frame):
         sizer.Add(wx.StaticText(panel, label="Tracks"), 0, wx.LEFT | wx.TOP, 8)
         self.track_list = wx.ListBox(panel, style=wx.LB_SINGLE, size=(-1, 150))
         sizer.Add(self.track_list, 1, wx.ALL | wx.EXPAND, 8)
+        self._build_track_row(panel, sizer)
         sizer.Add(wx.StaticText(panel, label="Regions"), 0, wx.LEFT, 8)
         self.region_list = wx.ListBox(panel, style=wx.LB_SINGLE, size=(-1, 110))
         sizer.Add(self.region_list, 0, wx.ALL | wx.EXPAND, 8)
@@ -474,6 +476,45 @@ class MainFrame(wx.Frame):
             # the area scrolled). Only sizes change: the keyboard focus stays where it is, and nothing new is read
             self.body.FitInside()
 
+    def _build_track_row(self, panel, sizer):
+        """The selected track's Mute, Solo, Volume and Pan, right after the Tracks list (0.9.15; Russell, 16 Nov 2026:
+        the tracks "should have their settings next to them instead of going to the track settings option itself, so
+        that would include soloing, muting, and volume"; he chose this row, with Pan, and one place each: they left
+        Track settings and the Track group). One Tab from the Tracks list; they follow the track selected there. The
+        list's own keys stay: M, S, the brackets (volume) and Shift with the brackets (pan)."""
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        self.mute_check = wx.CheckBox(panel, label="Mute")
+        self.solo_check = wx.CheckBox(panel, label="Solo")
+        volume_label = wx.StaticText(panel, label="Volume")
+        self.volume_slider = slider_ctrl(panel, value=80, min_value=0, max_value=100)
+        pan_label = wx.StaticText(panel, label="Pan (left -100 to right 100)")
+        self.pan_slider = slider_ctrl(panel, value=0, min_value=-100, max_value=100)
+        for window in (self.mute_check, self.solo_check):
+            row.Add(window, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 3)
+        row.Add(volume_label, 0, wx.LEFT | wx.ALIGN_CENTER_VERTICAL, 9)
+        row.Add(self.volume_slider, 1, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 3)
+        row.Add(pan_label, 0, wx.LEFT | wx.ALIGN_CENTER_VERTICAL, 9)
+        row.Add(self.pan_slider, 1, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 3)
+        sizer.Add(row, 0, wx.LEFT | wx.RIGHT | wx.EXPAND, 8)
+        self.track_row = [self.mute_check, self.solo_check, self.volume_slider, self.pan_slider]
+        self.mute_check.Bind(wx.EVT_CHECKBOX, lambda e: self._press("check", self.toggle_mute))
+        self.solo_check.Bind(wx.EVT_CHECKBOX, lambda e: self._press("check", self.toggle_solo))
+        self.volume_slider.Bind(wx.EVT_SLIDER, lambda e: self.safe(lambda: self.track_row_moved("volume")))
+        self.pan_slider.Bind(wx.EVT_SLIDER, lambda e: self.safe(lambda: self.track_row_moved("pan")))
+
+    def track_row_moved(self, what):
+        """The Volume or Pan slider of the track row: the selected track's volume or pan, one undo step for a run of
+        moves (the slider says its own value, so nothing more is said)."""
+        s = self.session
+        tid = s.selected_track_id
+        if tid is None:
+            return
+        if what == "volume":
+            s.set_volume(tid, self.volume_slider.GetValue(), speak=False, merge=True)
+        else:
+            s.set_pan(tid, self.pan_slider.GetValue(), speak=False, merge=True)
+        self.refresh_tracks()
+
     def _build_buttons(self, panel, sizer):
         """The Transport and Song groups, then the Menus group: a button for each menu of the menu bar, so Tab reaches
         every command.
@@ -499,6 +540,7 @@ class MainFrame(wx.Frame):
         self._button(box, row, "Next section", s.next_section)
         self.metronome_check = self._check(box, row, "Metronome", self.toggle_metronome)
         self.all_sections_check = self._check(box, row, "All sections", s.toggle_all_sections)
+        self._button(box, row, "Go to bar", self.go_to_bar)     # (from the Edit group, 0.9.15)
         box, row = self._group(panel, sizer, "Track")
         # New track opens a list of the kinds of track (Russell, 23 Oct 2026: "That will be way better than trying
         # to locate it by using tab all the time"), so the New audio track and New rhythm player buttons went;
@@ -509,8 +551,7 @@ class MainFrame(wx.Frame):
         self._button(box, row, "Effects", self.track_effects)
         self._button(box, row, "Automation", self.track_automation)
         self.write_check = self._check(box, row, "Write automation", self.session.toggle_automation_write)
-        self.mute_check = self._check(box, row, "Mute", self.toggle_mute)
-        self.solo_check = self._check(box, row, "Solo", self.toggle_solo)
+        # (Mute and Solo are in the track row after the Tracks list since 0.9.15: _build_track_row)
         self._button(box, row, "Event list", self.event_list)
         self._button(box, row, "Move up", lambda: self.move_track(-1))
         self._button(box, row, "Move down", lambda: self.move_track(1))
@@ -528,15 +569,14 @@ class MainFrame(wx.Frame):
         self._button(box, row, "Paste", lambda: self.edit_action("paste"))
         self._button(box, row, "Duplicate", lambda: self.edit_action("duplicate"))
         self._button(box, row, "Delete", lambda: self.edit_action("delete"))
-        self._button(box, row, "Quantize", self.quantize)
-        self._button(box, row, "Go to bar", self.go_to_bar)
+        # Quantize went into Region settings and Go to bar to the Transport group (0.9.15; Russell, 16 Nov 2026: the
+        # Edit group keeps only what works on tracks and regions alike). Control+Q and Control+G stay.
         box, row = self._group(panel, sizer, "Region")
         self._button(box, row, "Open region", self.open_region)
-        self._button(box, row, "Move region", self.move_region)
+        # Move region, Mute region and Rename region are in Region settings since 0.9.15 (Russell, 16 Nov 2026: a
+        # region's settings in one window); their keys in the Regions list stay
         self._button(box, row, "Split", self.split_region)
         self._button(box, row, "Join", self.join_regions)
-        self._button(box, row, "Mute region", self.mute_regions)
-        self._button(box, row, "Rename region", self.rename_region)
         self._button(box, row, "Region settings", self.region_settings)
         self._button(box, row, "Reforge", self.reforge_region)
         self._button(box, row, "New rhythm player region", self.new_player_region)
@@ -682,7 +722,7 @@ class MainFrame(wx.Frame):
         tracks = len(s.song.tracks)
         # with no tracks yet the list is still a place to go: its one line says how to add one
         areas.append(("Tracks", self.track_list, "Tracks, {}".format(s._count_words(tracks, "track")),
-                      [self.track_list]))
+                      [self.track_list] + list(getattr(self, "track_row", []))))
         regions = len(s.regions_of(tid)) if tid is not None else 0
         track = s.song.track_by_id(tid) if tid is not None else None
         noun = "recording" if track is not None and track.is_audio else "region"
@@ -1294,6 +1334,14 @@ class MainFrame(wx.Frame):
         # on by itself, unannounced: it goes to the Tracks list first (screen reader audit B3)
         enable_keeping_focus(self.mute_check, track is not None, self.track_list)
         enable_keeping_focus(self.solo_check, track is not None, self.track_list)
+        writing = track is not None and self.session._writing()
+        heard = self.session._heard_setting
+        # while Write automation writes, the sliders show what you hear (the lane), as the bracket keys step from it
+        for slider, value in ((self.volume_slider, (heard(track, "volume") if writing else track.volume) if track else 0),
+                              (self.pan_slider, (heard(track, "pan") if writing else track.pan) if track else 0)):
+            if slider.GetValue() != value:
+                slider.SetValue(value)
+            enable_keeping_focus(slider, track is not None, self.track_list)
         self._sync_keyboard_controls()
 
     def refresh_title(self):
@@ -2329,15 +2377,9 @@ class MainFrame(wx.Frame):
         if s.is_player_region(tid, index):
             self.edit_player(tid, index)
         elif track.is_audio:
-            with RecordingDialog(self, s, tid, index) as dlg:
-                values = self.ask_values(dlg, dlg.get_values)
-            if values is None:
-                return
-            # the Regions list reads the recording's new words when the focus comes back to it: not said twice; where a
-            # loop the change made stop somewhere else now plays to comes after that (Session.update_region)
-            with s.pressed("window"):
-                new_index = s.update_region(tid, index, speak=False, **values)
-            self.select_region_in_list(new_index)
+            # a recording's settings (where it starts, its take and gain) are in Region settings since 0.9.15
+            self.region_settings()
+            return
         else:
             start, end = s.region_span(tid, index)
             with EventListDialog(self, s, tid, span=(start, end), span_name=s.region_name(tid, index)) as dlg:
@@ -2406,25 +2448,109 @@ class MainFrame(wx.Frame):
         self.select_region_in_list(index)
 
     def region_settings(self):
-        """Alt+Enter in the Regions list: trim a region's start and end, and loop it."""
+        """Alt+Enter in the Regions list, the Region settings button, and Enter on a recording: a region's settings in
+        one window (0.9.15): its name, Mute, moving it, trimming its start and end, its loop, Transpose and Quantize
+        for notes, and a recording's take and gain."""
         s = self.session
         tid, index = self._need_region()
         trimmed = []        # where a loop the trim made stop somewhere else now plays to (Session.trim_region)
+        audio = s.song.track_by_id(tid).is_audio
+
+        def quantize(where):
+            self.select_region_in_list(where)
+            self.quantize()
 
         def apply():
-            # The trim is made when OK is pressed, while the window is still open (RegionSettingsDialog.on_ok): a
-            # trim the song refuses (it would overlap the next region, say) keeps the window open with everything
-            # typed still in it (the review of 24 Oct 2026), and a trim that works says "Trimmed" then, before the
-            # window closes and the Regions list reads the region's new line (Russell, 25 Oct 2026: "Trimmed" first,
-            # then the line, once). The song says nothing more (speak=False): the list's line has the region's words.
+            # The changes are made when OK is pressed, while the window is still open (RegionSettingsDialog.on_ok), as
+            # one undo step: a change the song refuses (a trim over the next region, say) keeps the window open with
+            # everything typed still in it (the review of 24 Oct 2026), and changes that work are said then ("Renamed,
+            # muted, trimmed"), before the window closes and the Regions list reads the region's new line (Russell,
+            # 25 Oct 2026: "Trimmed" first, then the line, once). The song's own words are held back: the list's line
+            # has the region's words.
             start, end, loops = dlg.get_values()
-            new_index = index
-            if start is not None:
-                new_index = s.trim_region(tid, index, start, end, speak=False)
-                trimmed[:] = [s.loop_words]
-            return (new_index, loops), ("Trimmed" if start is not None else None)
+            more = dlg.get_changes()
+            if start is not None and more["move"] is not None:
+                raise ValueError("Move the whole region or trim it, not both at once: do one, press OK, then open "
+                                 "Region settings again for the other.")
+            words, extra = [], []
+            new_index = dlg.index              # (Quantize in the window can move the region in the list)
+            held = []
+            # several changes are one undo step, "region settings"; a single one keeps its own name ("trim region")
+            planned = sum(1 for done in (more["name"] is not None, more["mute"] is not None, bool(more["transpose"]),
+                                         more["take"] is not None or more["gain_db"] is not None,
+                                         start is not None, more["move"] is not None) if done)
+            group = s.edit_group("region settings") if planned > 1 else nullcontext()
+            queue, s.say_later = s.say_later, lambda say, text: held.append(text)
+            try:
+                with s.pressed("window"), group:
+                    if more["name"] is not None:
+                        s.rename_region(tid, new_index, more["name"])
+                        words.append("renamed")
+                    if more["mute"] is not None:
+                        s.toggle_regions_mute(tid, [new_index])
+                        words.append("muted" if more["mute"] else "unmuted")
+                    if more["transpose"]:
+                        semitones = more["transpose"]
+                        first, last = s.region_span(tid, new_index)
+                        track = s.song.track_by_id(tid)
+                        chosen = [i for i, n in enumerate(track.notes) if first <= n.tick < last]
+                        if any(not 0 <= track.notes[i].pitch + semitones <= 127 for i in chosen):
+                            raise ValueError("Transposing by {} semitones would take some notes outside the "
+                                             "playable range".format(semitones))
+                        if chosen:
+                            s.transpose_notes(tid, chosen, semitones)
+                            words.append("transposed {} {} semitone{}".format(
+                                "up" if semitones > 0 else "down", abs(semitones), "" if abs(semitones) == 1 else "s"))
+                    if more["take"] is not None or more["gain_db"] is not None:
+                        before = len(held)
+                        new_index = s.update_region(tid, new_index, take=more["take"], gain_db=more["gain_db"],
+                                                    speak=False)
+                        if more["take"] is not None:
+                            words.append("take {}".format(more["take"] + 1))
+                        if more["gain_db"] is not None:
+                            words.append("gain {:g} dB".format(more["gain_db"]))
+                        extra.extend(held[before:])      # the song's new length, where a loop now plays to
+                    if start is not None:
+                        new_index = s.trim_region(tid, new_index, start, end, speak=False)
+                        trimmed[:] = [s.loop_words]
+                        words.append("trimmed")
+                    elif more["move"] is not None:
+                        # every region chosen in selection mode moves together, as the Move region button did: this
+                        # region to the bar and beat typed, the others by as much (the review of 17 Nov 2026: the
+                        # first one chosen went there instead)
+                        bar, beat = more["move"]
+                        tl = s.song.timeline
+                        mine = s.regions_of(tid)[new_index]
+                        here = mine.tick if audio else mine.start
+                        to = s._bar_beat_tick(bar, beat)
+                        indices = s.regions_for_action(current=new_index)
+                        before = len(held)
+                        if audio and len(indices) == 1:
+                            new_index = s.update_region(tid, indices[0], tick=to, speak=False)
+                        else:
+                            first = min((s.regions_of(tid)[i].tick if audio else s.regions_of(tid)[i].start)
+                                        for i in indices)
+                            if first + (to - here) < 0:
+                                raise ValueError("The regions chosen would start before the beginning of the song")
+                            first_bar, first_beat = tl.tick_to_position(first + (to - here))
+                            s.move_regions(tid, indices, first_bar, first_beat)
+                            placed = s.regions_of(tid)          # this region: the one that starts where it was typed
+                            new_index = min(range(len(placed)),
+                                            key=lambda i: abs((placed[i].tick if audio else placed[i].start) - to))
+                        moved = held[before:]
+                        if moved and moved[0].startswith("Moved "):          # (move_regions' own "Moved ... to ...")
+                            words.append(moved[0][0].lower() + moved[0][1:])
+                        else:
+                            words.append("moved")
+                            extra.extend(moved)
+            finally:
+                s.say_later = queue
+            said = ", ".join(words)
+            if said and extra:
+                said += ". " + ". ".join(w.rstrip(".") for w in extra if w)
+            return (new_index, loops), (said[:1].upper() + said[1:] if said else None)
 
-        with RegionSettingsDialog(self, s, tid, index) as dlg:
+        with RegionSettingsDialog(self, s, tid, index, quantize=None if audio else quantize) as dlg:
             dlg.apply = apply
             # (OK without the OK button, as the window tests answer it: the change is made here, quietly)
             values = self.ask_values(dlg, lambda: dlg.applied if dlg.applied is not None else apply()[0])
@@ -2659,17 +2785,23 @@ class MainFrame(wx.Frame):
             log.exception("Could not list audio devices")
         test = self.test_microphone if self.session.audio_input is not None else None
         measure = self.measure_delay if self.session.audio_input is not None else None
-        raw_before = self.session.settings["audio"]["raw_microphone"]
-        from .. import lowlatency
+        set_level = self.set_microphone_level if self.session.audio_input is not None else None
+        settings = self.session.settings
+        # what the window changes at once (so the test uses it), put back on Cancel
+        before = (settings["audio"]["raw_microphone"], settings["audio"]["raw_built_in"],
+                  [list(pair) for pair in settings["microphone_levels"]])
+        from .. import lowlatency, micsetup
 
-        with AudioSettingsDialog(self, self.session.settings, outputs, inputs, test, measure,
-                                 lowlatency.describe_support) as dlg:
+        with AudioSettingsDialog(self, settings, outputs, inputs, test, measure, lowlatency.describe_support,
+                                 set_level=set_level, is_built_in=micsetup.is_built_in,
+                                 resolve_name=micsetup.resolve_name) as dlg:
             if focus == "measure":
                 dlg.focus_measurement()
             values = self.ask_values(dlg, dlg.get_values)
         accepted = values is not None
-        if not accepted:
-            self.session.settings["audio"]["raw_microphone"] = raw_before   # Cancel puts it back
+        if not accepted:                                  # Cancel puts them back
+            settings["audio"]["raw_microphone"], settings["audio"]["raw_built_in"] = before[0], before[1]
+            settings["microphone_levels"] = before[2]
         self._configure_microphone()  # the chosen one, or back to the saved one after a test
         if not accepted:
             return
@@ -2688,19 +2820,21 @@ class MainFrame(wx.Frame):
     def _configure_microphone(self):
         mic = self.session.audio_input
         if mic is not None and self.session.settings is not None and not self.session.engine.recording:
-            settings = self.session.settings["audio"]
-            mic.configure(settings["host_api"], settings["input_device"], settings["block_frames"],
-                          settings["raw_microphone"])
+            from .. import micsetup
+
+            micsetup.configure_input(mic, self.session.settings)    # built in or not, raw sound, its level (0.9.15)
 
     def test_microphone(self, host_api, device_name, done):
-        """The microphone test in Audio settings: listen for 3 seconds, then say how loud it was."""
+        """The microphone test in Audio settings: listen for 3 seconds, then say how loud it was (with the
+        microphone's own level, as it will record)."""
         mic = self.session.audio_input
         if mic is None:
             raise ValueError("Musician Forge has no microphone support here")
         if self.session.engine.recording:
             raise ValueError("Stop recording before testing the microphone")
-        audio_settings = self.session.settings["audio"]
-        mic.configure(host_api, device_name, audio_settings["block_frames"], audio_settings["raw_microphone"])
+        from .. import micsetup
+
+        micsetup.configure_input(mic, self.session.settings, host_api, device_name)
         mic.start_test()  # RuntimeError if no microphone opens
         # nothing said here: Audio settings puts the focus on its result box, which says "Listening for 3 seconds"
         # (said here too, it was said twice or cut off; screen reader audit D1)
@@ -2720,14 +2854,47 @@ class MainFrame(wx.Frame):
         else:
             wx.CallLater(MICROPHONE_TEST_MS, finish)
 
+    def set_microphone_level(self, host_api, device_name, done):
+        """Set the microphone level (Audio settings, 0.9.15): listen for a few seconds while the user sings, with the
+        level at 0, then done(words, decibels) with the level that puts the loudest moment at micsetup.TARGET_DB
+        (None when nothing was heard). Nothing is saved here: the window shows the level, and OK keeps it."""
+        mic = self.session.audio_input
+        if mic is None:
+            raise ValueError("Musician Forge has no microphone support here")
+        if self.session.engine.recording:
+            raise ValueError("Stop recording before setting the microphone level")
+        from .. import micsetup
+
+        built_in = micsetup.configure_input(mic, self.session.settings, host_api, device_name)
+        micsetup.configure(mic, host_api, device_name, self.session.settings["audio"]["block_frames"], gain_db=0)
+        mic.start_test()  # RuntimeError if no microphone opens
+
+        def finish():
+            _peak, frames = mic.finish_test()
+            loudest = mic.raw_peak if frames > 0 else None
+            db = micsetup.suggested_level(loudest)
+            words = micsetup.level_words(loudest or 0.0, db)
+            log.info("Set the microphone level: loudest %s over %d frames, level %s dB, built in %s, %s",
+                     "none" if loudest is None else "{:.4f}".format(loudest), frames, db, built_in,
+                     getattr(mic, "description", ""))
+            self.session.announce(words, interrupt=False)
+            done(words, db)
+
+        if self.test_mode:
+            finish()
+        else:
+            wx.CallLater(micsetup.LEVEL_TEST_SECONDS * 1000, finish)
+
     def measure_delay(self, host_api, device_name, done):
         """Measure the recording delay (Audio settings): clicks through the speakers, heard by the
         microphone. done(measurement) is called when it has finished, about five seconds later."""
         mic = self.session.audio_input
         if mic is None:
             raise ValueError("Musician Forge has no microphone support here")
-        audio_settings = self.session.settings["audio"]
-        mic.configure(host_api, device_name, audio_settings["block_frames"], audio_settings["raw_microphone"])
+        from .. import micsetup
+
+        micsetup.configure_input(mic, self.session.settings, host_api, device_name)
+
         def finished(result):          # said (queued) as well as shown: the box's new words are not read by itself
             self.session.announce(result.describe(), interrupt=False)
             done(result)
@@ -2843,14 +3010,15 @@ Moving around the project window
 F6: go to the next area. Shift+F6: go to the previous area. They go round in a circle, in the order
 the areas are on screen: Tracks, Regions, the Musical keyboard, the Keyboard controls, each button group
 (Transport, Track, Edit, Region, Song and Menus) and Status. An area that is hidden or empty is skipped, and
-Musician Forge says where you landed, for example "Track group, 9 buttons, 3 check boxes".
+Musician Forge says where you landed, for example "Track group, 9 buttons, 1 check box".
+Right after the Tracks list, one Tab away: Mute, Solo, Volume and Pan for the track you are on.
 Tab and Shift+Tab: move from control to control.
 Space or Enter presses the button you are on.
 The button groups: Transport (Go to start, Rewind, Play, Stop, Record, Forward, Previous and Next section, the
-Metronome and All sections check boxes), Track (New track, Instrument, Track
-settings, Effects, Automation, Write automation, Mute, Solo, Event list, Move up, Move down, Delete track), Edit
-(Undo, Redo, Select, Select or unselect, Select all, Cut, Copy, Paste, Duplicate, Delete, Quantize, Go to bar), Region (Open region, Move region,
-Split, Join, Mute region, Rename region, Region settings, Reforge, New rhythm player region) and Song (Tempo, Time
+Metronome and All sections check boxes, Go to bar), Track (New track, Instrument, Track
+settings, Effects, Automation, Write automation, Event list, Move up, Move down, Delete track), Edit
+(Undo, Redo, Select, Select or unselect, Select all, Cut, Copy, Paste, Duplicate, Delete), Region (Open region,
+Split, Join, Region settings, Reforge, New rhythm player region) and Song (Tempo, Time
 signature and Key changes, Sections, Chord track). Their commands are not in the menus too; their shortcuts work
 everywhere. Everything else is in the menus: Alt opens the menu bar, and the Menus group has a button for each menu
 (File, Region, Track, Transport, Song, Keyboard, Options and Help), which opens the same menu with Tab.
@@ -2909,16 +3077,18 @@ Regions list (the selected track's regions; recordings on audio tracks)
 Each region says its name, its sections, where it starts and ends, how long it is, and how many notes.
 Recording makes a region that covers what you recorded: the looping section, or from the bar where you
 started to the bar after you stopped, across sections when All sections is on.
-Enter: open the region (its notes, a recording's settings, or a rhythm player's editor). Delete: delete it (asks).
+Enter: open the region (its notes, a rhythm player's editor, or for a recording Region settings). Delete: delete it
+(asks).
 P, or the New rhythm player region button: on a rhythm player track, a new region at the playhead, the same player
 and style starting from its defaults (it fills the empty part of the section, for example a section you just added).
-Alt+Enter: region settings: trim where it starts and ends, and loop it (play it several times in a row,
-or until the next region). R or Control+R on a rhythm player region: Reforge (on any other
+Alt+Enter: Region settings, a region's settings in one window: its name, Mute, Move the whole region, the trim
+(where it starts and ends), the loop (several times in a row, or until the next region), and for notes Transpose and
+Quantize the notes; for a recording, its take and gain. Every change made there is one undo step. R or Control+R on a rhythm player region: Reforge (on any other
 region, R records as everywhere else).
 Control+X, Control+C, Control+V and Control+D: cut, copy, paste and duplicate. Paste puts regions at
 the playhead and replaces what was there (Control+Z brings it back).
 S: split the region at the playhead. J: join the selected regions. M: mute or unmute. F2: rename.
-The Region group's Move region button moves a region to another bar.
+Region settings' Move the whole region moves a region (or the selected regions) to another bar.
 Nudging (the nudge step is 1 bar, a quarter note, an eighth note or a sixteenth note; N changes it, Shift+N
 goes back):
 Alt+Left and Alt+Right: move the region (or the selected regions) earlier or later by the nudge step.
@@ -2938,7 +3108,8 @@ Up and Down arrows: choose a track. Musical typing plays and records on the chos
 Type a track's number to go to it (1 then 2 quickly for track 12); the Regions list works the same way.
 Control+X, Control+C, Control+V and Control+D: cut, copy, paste and duplicate tracks.
 M: mute. S: solo. Left bracket and right bracket: volume down and up.
-Shift+left bracket and Shift+right bracket: pan left and right.
+Shift+left bracket and Shift+right bracket: pan left and right. The same four are controls right after the list
+(Mute, Solo, Volume and Pan), one Tab away.
 Control+Up and Control+Down: move the track (also the Move up and Move down buttons).
 F2: rename. Delete: delete the track, or the selected tracks (asks first).
 Alt+Enter: track settings. Control+I: change instrument. Control+U: new audio track.
@@ -2966,7 +3137,7 @@ In the points list: Alt+A adds a point at the playhead, Enter edits one, Delete 
 Space plays from it. Once a lane has points it sets that value for the whole song; turned off,
 the track's own setting is used again.
 Write automation (Control+Shift+W, or the Write automation check box): while the song plays,
-changing volume ([ and ]), pan (Shift+[ and Shift+]), Track settings, or an effect's settings
+changing volume ([ and ], or the Volume slider), pan (Shift+[ and Shift+], or the Pan slider), or an effect's settings
 writes points at the moment you hear. A whole play-through undoes with one Control+Z.
 Written values hold until the next change. Effect settings moved while writing stay in the
 automation even if you press Cancel; Control+Z takes them back.
@@ -2984,7 +3155,11 @@ and more) onto the selected audio track, or onto a new one named after it; or a 
 The Import window lists audio and MIDI files together first, then each kind. A long file shows how far
 it has got (Escape cancels). Musician Forge keeps its own copy in the project's Recordings folder and says
 the file's length, sample rate, and whether it is mono or stereo.
-Options, Audio settings: choose the microphone, and test its level.
+Options, Audio settings: choose the microphone; This microphone says whether it is the computer's built-in one.
+Set the microphone level listens for 5 seconds while you sing and sets Musician Forge's own Microphone level (up to
+30 dB louder, remembered for each microphone); Test the microphone says how loud it is. Raw microphone sound is
+off at first for a built-in microphone, on for the others. The Safety limiter keeps playback and exports from
+distorting.
 Measure the recording delay (in Audio settings): take headphones off, turn the speakers up and keep
 the room quiet; Musician Forge plays eight clicks, listens with the microphone, and sets the microphone
 timing adjustment so recordings land exactly on the beat.
@@ -2995,7 +3170,7 @@ Check low-latency support says what your sound card allows. For no delay at all,
 or audio interface with its own headphone socket (direct monitoring), and wired headphones.
 Recordings are kept in the project's own folder, in Recordings (My Song, Recordings).
 
-Editing (also the Edit buttons: Undo, Redo, Quantize and Go to bar)
+Editing (also the Edit buttons Undo and Redo, Go to bar in the Transport group, and Quantize in Region settings)
 Control+Z: undo. Control+Y: redo. A whole recorded take, all its loop passes, undoes in one step.
 Control+L: event list, every note on the selected track (or every recording on an audio track).
 In the event list: Space selects a note, Control+A selects all, P plays, Enter edits, Alt+A adds, Delete removes,
@@ -3033,7 +3208,9 @@ usually are). Turned on, it plays the first of its patterns, so a piece that is 
 the whole kit, the kick lands with the crash where the region starts and after every fill (even with the Kick off), and
 the crash where a section starts follows its When setting. Space turns a piece on or off; Enter opens
 its settings: Pattern (the variation's own, another
-variation's, or a common one), a Complexity slider for that piece alone (Loudness only for a region from an older version that has its own),
+variation's, or a common one, such as the swing pattern on the hi-hat or the ride, or the ride bell on the and of every
+beat), no Complexity of its own (the region's Complexity decides; a piece given its own in an older version keeps it,
+and Play this piece as the style does takes it away; Loudness only for a region from an older version that has its own),
 and its own extras: half or double
 time (kick and snare), ghost notes, their loudness and a rim click (snare), how open the hi-hat is, toms in fills, when and
 which crash comes, which ride and its bell. Each piece plays only its own sounds. Each kit piece's loudness is in
