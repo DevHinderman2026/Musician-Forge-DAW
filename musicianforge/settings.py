@@ -21,11 +21,10 @@ DEFAULTS = {
         "device_name": "",          # empty = the Windows default output
         "block_frames": 256,
         "input_device": "",         # the microphone; empty = the Windows default input
-        "raw_microphone": True,     # ask Windows for the raw microphone sound (no noise reduction), 0.9.1
+        # (0.9.16: no "raw_microphone" or "raw_built_in" any more. Every microphone is always asked for raw sound,
+        # without Windows' noise reduction; Russell, 2 Dec 2026. A settings file that still has them is read as
+        # before, and they are left out the next time it is saved.)
         "low_latency_monitoring": False,  # hear yourself the low-latency way (Windows 10 and later), 0.9.1
-        # 0.9.15 (Russell, 16 Nov 2026): a computer's built-in microphone starts with Windows' processing on, which
-        # makes a built-in microphone array loud and clear; raw_microphone is for every other microphone
-        "raw_built_in": False,
         "safety_limiter": True,     # the safety limiter on playback and exports (limiter.py), 0.9.15
     },
     # Musician Forge's own microphone level, remembered for each microphone (0.9.15):

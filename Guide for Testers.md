@@ -1,6 +1,6 @@
 # Musician Forge Guide for Testers
 
-For people trying Musician Forge 0.9.15 before its first release.
+For people trying Musician Forge 0.9.16 before its first release.
 
 Thank you for testing. Musician Forge is a music program for Windows made to work fully with screen readers (NVDA, JAWS and Narrator). This test version needs Python (see [Before you start: Python](#before-you-start-python)); the 1.0 release will have a normal installer and will not. This guide says how to install it, what to try in about an hour and a half, and how to send back what you found. Nothing here changes your Windows settings.
 
@@ -15,12 +15,13 @@ Take the parts in order. The optional parts can be skipped.
 
 ## Important: remove older versions first
 
-The installer of 0.9.13 and earlier could fail without a word: a screen reader read only the window's name, "Musician Forge installer", and the window closed at the first key. Version 0.9.14 repaired that. If any earlier version of Musician Forge is on your computer, 0.9.14 included, please remove it now and install 0.9.15 afresh:
+The installer of 0.9.13 and earlier could fail without a word: a screen reader read only the window's name, "Musician Forge installer", and the window closed at the first key. Version 0.9.14 repaired that. If any earlier version of Musician Forge is on your computer, 0.9.15 included, please remove it now and install 0.9.16 afresh:
 
 1. Close Musician Forge.
 2. In your old Musician Forge folder, run "Remove Musician Forge". Your projects are kept: they are in Documents, Musician Forge Songs. An older copy's window may say only its name, "Remove Musician Forge", and nothing more. It is waiting for you: press Y to remove, then Y to keep your settings (or N to remove them too), then any key to close the window.
 3. Delete the old Musician Forge folder, and the old zip file in your Downloads folder.
-4. Download and install 0.9.15, following Which copy to download and Installing below.
+4. Download and install 0.9.16, following Which copy to download and Installing below.
+5. If you record with the computer's own microphone, open Options, Audio settings and press Set the microphone level again: from 0.9.16 every microphone records raw sound, which is quieter than the sound 0.9.15 recorded. If you measured the recording delay with a built-in microphone in 0.9.15, measure it again too.
 
 ## Which copy to download
 
@@ -339,6 +340,50 @@ To update to a later test version, delete the old Musician Forge folder, extract
 
 **What to expect:** It opens and plays as before.
 
+## New in 0.9.16
+
+### Step AE.1: Every microphone records raw sound
+
+**What to check:** Open Options, Audio settings (Control+Shift+O) and Tab through the window. Read "This microphone" with each of your microphones chosen.
+
+**What to expect:** There is no Raw microphone sound check box any more. "This microphone" says which kind of microphone it is and "It records raw sound, without Windows' noise reduction". For the computer's own microphone it adds that raw sound can be quiet and that Set the microphone level makes it louder.
+
+### Step AE.2: Set the microphone level again (the computer's own microphone)
+
+**What to check:** With the computer's own microphone chosen, press Set the microphone level and sing for 5 seconds as loud as you will when recording. Press OK, then record your voice on an audio track and play it back.
+
+**What to expect:** It says "Microphone level set to" a number of decibels. The number is usually higher than 0.9.15 set, because raw sound is quieter. Your recording is clearly loud enough. Please tell us the number, and your computer's make and model.
+
+### Step AE.3: Held notes are not cut
+
+**What to check:** Record one long note, held for about five seconds without a break, with the computer's own microphone. Play it back. Then open Audio settings and press Test the microphone, and stay quiet for part of the three seconds.
+
+**What to expect:** The note is there from start to end at an even level: it does not fade, pump or drop out. You may hear the room and the computer's fan behind it, which is what raw sound is. The microphone test does not say that Windows seems to be removing background noise. If it does, please tell us your computer's make and model.
+
+### Step AE.4: Pitch correction on a held note
+
+**What to check:** On an audio track, record a held note with some vibrato, a little out of tune on purpose (between two notes of the key is the best test). Add the Pitch correction effect (Track settings, Effects) with the Tight preset, then the Robotic preset, and play it back each time.
+
+**What to expect:** The note is pulled to one note and stays there. It does not flutter between two notes, and with Robotic it does not jump up and down. The vibrato is still heard with Tight.
+
+### Step AE.5: Pitch correction across words
+
+**What to check:** Record a short sung phrase with words, a little flat or sharp, and play it back with Pitch correction on its Natural preset.
+
+**What to expect:** The phrase is in tune from the start of each word. Each syllable does not slide into tune separately. Nothing sounds choppy. If it does, please send the recording's name and the bar where you hear it.
+
+### Step AE.6: An audio driver without raw sound (optional)
+
+**What to check:** In Audio settings, choose Windows DirectSound as the Audio driver and read "This microphone". Press Test the microphone. Press OK and record a short take. Then choose Windows WASAPI again.
+
+**What to expect:** "This microphone" says the DirectSound audio driver cannot give raw sound and to choose Windows WASAPI. The microphone test says so after the level. The first take says "Raw sound is not available with the DirectSound audio driver", and is recorded all the same; a second take does not say it again.
+
+### Step AE.7: An older song with pitch correction
+
+**What to check:** Open a song saved with an earlier version that has Pitch correction on an audio track, and play it.
+
+**What to expect:** It opens and plays. Held notes that fluttered before are steady now; notes that were fine sound as before.
+
 ## New in 0.9.15
 
 ### Step AD.1: Mute, Solo, Volume and Pan next to the tracks
@@ -373,9 +418,9 @@ To update to a later test version, delete the old Musician Forge folder, extract
 
 ### Step AD.6: A built-in microphone (only on a laptop or tablet without an external microphone)
 
-**What to check:** Open Options, Audio settings, with the computer's own microphone chosen (or Windows default, when that is the built-in one). Read "This microphone" and the Raw microphone sound check box.
+**What to check:** Open Options, Audio settings, with the computer's own microphone chosen (or Windows default, when that is the built-in one). Read "This microphone".
 
-**What to expect:** "This microphone" says "The computer's built-in microphone." Raw microphone sound is not checked for it. With an external microphone chosen it says "A microphone of its own", and Raw microphone sound is checked.
+**What to expect:** "This microphone" says "The computer's built-in microphone." With an external microphone chosen it says "A microphone of its own". (From 0.9.16 both record raw sound and there is no Raw microphone sound check box: see Step AE.1.)
 
 ### Step AD.7: Set the microphone level
 
@@ -1108,9 +1153,12 @@ Then add a metal drummer, choose variation 3, and press Space on its Hi-hat, the
 
 The logs hold no recordings and no songs, only what Musician Forge did, the names of your sound devices, and the folders it used.
 
-## Known limits in 0.9.14
+## Known limits in 0.9.16
 
 - Musician Forge needs Python until the 1.0 installer.
+- Raw microphone sound needs the Windows WASAPI audio driver, and a few sound cards process the microphone themselves whatever is asked; Musician Forge says when it can tell.
+- Musician Forge has no noise reduction of its own: raw sound keeps the room and the computer's fan. A quiet room, and singing close to the microphone, help most.
+- Pitch correction works on one voice or instrument at a time. Very quick notes a semitone apart (shorter than about a tenth of a second) can be held on the note beside them.
 - The guitar packs play from B0 to D5 (key 35 to 86, with middle C as C3): drop D, drop C and B standard work; lower notes are silent.
 - Rhythm players following a recording work best with clear, separate hits (picked or strummed guitar, piano, drums); slow pads and legato lines have few clear starts.
 - In the Step pattern, a step can hold several sounds, but Left and Right keep only one of them (Control+Z brings the others back).

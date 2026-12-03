@@ -16,6 +16,15 @@ sounddevice's WASAPI settings carry that field, so Musician Forge sets it. A dev
 that cannot give raw sound records as before (PortAudio only logs it, and should a
 device refuse to open with it, it is opened again without it), and processing built
 into the device's own hardware stays on whatever is asked.
+
+Always raw (0.9.16; Russell, 2 Dec 2026: "For vocals or any instruments, it cannot use Windows
+processing at all. It has to rely on the plugins itself... the microphone always uses raw sound").
+From 0.9.15 a built-in microphone was opened with Windows' processing on; its noise reduction cut
+held notes, and pitch correction, working on what was left, sounded choppy. Now every microphone
+is asked for raw sound and nothing turns that off: the Raw microphone sound check box is gone.
+Musician Forge's own Microphone level (micsetup.py) makes a quiet built-in microphone louder. When
+raw sound cannot be had (the DirectSound and MME drivers never give it; a sound card can refuse),
+Musician Forge still records and says so (his answer: "Record and say so"): raw_missing below.
 """
 
 import logging
@@ -254,8 +263,14 @@ class AudioInput:
         self.host_api = "Windows WASAPI"
         self.device_name = ""
         self.block_frames = 256
-        self.raw = True            # ask Windows for the raw microphone sound (Audio settings can turn it off)
+        self.raw = True            # Windows is always asked for the raw microphone sound (0.9.16: nothing turns it off)
         self.raw_asked = False     # whether the open stream asked for it
+        # (0.9.16) why the open microphone records without raw sound: "" (it was asked for, or nothing is open),
+        # "driver" (only WASAPI can ask), "refused" (it would not open with raw sound) or "library" (this
+        # sounddevice cannot ask); raw_missing_api is the audio driver it opened with. It stays after the microphone
+        # closes (the microphone test reads it then) until another microphone is configured.
+        self.raw_missing = ""
+        self.raw_missing_api = ""
         self.channels = 1          # what the engine gets: 1 (mono) or 2 (stereo)
         self.description = "the Windows default microphone (not in use)"
         self.latency = 0.0
@@ -276,11 +291,12 @@ class AudioInput:
 
     def configure(self, host_api, device_name, block_frames=256, raw=None, gain_db=None, built_in=None):
         """Use another microphone from now on (it opens the next time it is needed). gain_db: Musician Forge's own
-        level for it (None keeps the one it has); built_in: whether it is the computer's own microphone."""
+        level for it (None keeps the one it has); built_in: whether it is the computer's own microphone.
+        raw: no longer used (0.9.16): every microphone is always asked for raw sound."""
         self.close()
         self.host_api, self.device_name, self.block_frames = host_api, device_name, int(block_frames)
-        if raw is not None:
-            self.raw = bool(raw)
+        self.raw = True
+        self.raw_missing, self.raw_missing_api = "", ""       # (what the last one opened said is not this one's)
         if gain_db is not None:
             self.gain_db = max(0.0, float(gain_db))
         if built_in is not None:
@@ -337,11 +353,19 @@ class AudioInput:
                 self.start_fade = StartFade(SAMPLE_RATE)       # no pop as it starts (Russell, 10 Oct 2026)
                 self.latency = float(stream.latency)
                 self.raw_asked = raw
+                if raw:
+                    self.raw_missing = ""
+                elif "WASAPI" not in api:
+                    self.raw_missing = "driver"
+                else:                          # WASAPI: it would not open with raw sound, or it cannot be asked for
+                    self.raw_missing = "refused" if not want_raw else "library"
+                self.raw_missing_api = api
                 self.description = "{} on {}{}".format(sd.query_devices(index)["name"], api,
                                                        ", raw sound" if raw else "")
-                log.info("Microphone opened: %s, %d channel(s), %d ms%s", self.description, device_channels,
+                log.info("Microphone opened: %s, %d channel(s), %d ms%s%s", self.description, device_channels,
                          int(round(self.latency * 1000)),
-                         "" if not looks_like_bluetooth(self.description) else " (looks like Bluetooth)")
+                         "" if not looks_like_bluetooth(self.description) else " (looks like Bluetooth)",
+                         "" if raw else " (raw sound not available: {})".format(self.raw_missing))
                 if errors:
                     log.info("Earlier microphone attempts: %s", "; ".join(errors))
                 return self.description

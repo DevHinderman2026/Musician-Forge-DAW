@@ -2788,8 +2788,7 @@ class MainFrame(wx.Frame):
         set_level = self.set_microphone_level if self.session.audio_input is not None else None
         settings = self.session.settings
         # what the window changes at once (so the test uses it), put back on Cancel
-        before = (settings["audio"]["raw_microphone"], settings["audio"]["raw_built_in"],
-                  [list(pair) for pair in settings["microphone_levels"]])
+        before = [list(pair) for pair in settings["microphone_levels"]]
         from .. import lowlatency, micsetup
 
         with AudioSettingsDialog(self, settings, outputs, inputs, test, measure, lowlatency.describe_support,
@@ -2800,8 +2799,7 @@ class MainFrame(wx.Frame):
             values = self.ask_values(dlg, dlg.get_values)
         accepted = values is not None
         if not accepted:                                  # Cancel puts them back
-            settings["audio"]["raw_microphone"], settings["audio"]["raw_built_in"] = before[0], before[1]
-            settings["microphone_levels"] = before[2]
+            settings["microphone_levels"] = before
         self._configure_microphone()  # the chosen one, or back to the saved one after a test
         if not accepted:
             return
@@ -2822,7 +2820,7 @@ class MainFrame(wx.Frame):
         if mic is not None and self.session.settings is not None and not self.session.engine.recording:
             from .. import micsetup
 
-            micsetup.configure_input(mic, self.session.settings)    # built in or not, raw sound, its level (0.9.15)
+            micsetup.configure_input(mic, self.session.settings)    # built in or not, and its level (0.9.15)
 
     def test_microphone(self, host_api, device_name, done):
         """The microphone test in Audio settings: listen for 3 seconds, then say how loud it was (with the
@@ -2843,6 +2841,9 @@ class MainFrame(wx.Frame):
             quiet = mic.quiet_level() if hasattr(mic, "quiet_level") else None
             peak, frames = mic.finish_test()
             message = audiotracks.describe_level(peak, frames, quiet=quiet)
+            no_raw = micsetup.no_raw_words(mic)       # (0.9.16) it was asked for raw sound and could not give it
+            if no_raw and frames > 0:
+                message += " " + no_raw
             log.info("Microphone test: peak %.4f over %d frames, between sounds %s, %s", peak, frames,
                      "unknown" if quiet is None else "{:.1f} dB".format(audiotracks.peak_db(quiet)),
                      getattr(mic, "description", ""))
@@ -3157,8 +3158,9 @@ it has got (Escape cancels). Musician Forge keeps its own copy in the project's 
 the file's length, sample rate, and whether it is mono or stereo.
 Options, Audio settings: choose the microphone; This microphone says whether it is the computer's built-in one.
 Set the microphone level listens for 5 seconds while you sing and sets Musician Forge's own Microphone level (up to
-30 dB louder, remembered for each microphone); Test the microphone says how loud it is. Raw microphone sound is
-off at first for a built-in microphone, on for the others. The Safety limiter keeps playback and exports from
+30 dB louder, remembered for each microphone); Test the microphone says how loud it is. Every microphone records
+raw sound, without Windows' noise reduction, so held notes are not cut; when a microphone or audio driver cannot
+give raw sound, Musician Forge still records and says so. The Safety limiter keeps playback and exports from
 distorting.
 Measure the recording delay (in Audio settings): take headphones off, turn the speakers up and keep
 the room quiet; Musician Forge plays eight clicks, listens with the microphone, and sets the microphone

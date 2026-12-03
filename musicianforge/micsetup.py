@@ -15,6 +15,14 @@ so where the user can actually record their vocals." His answers, one at a time:
 The level is remembered for each microphone ("microphone_levels": [["host api|name", decibels]]), named by the
 device itself, so "Windows default" keeps the level of whichever microphone it is. A safety limiter right after the
 level (audio.AudioInput) keeps a boosted microphone from passing full scale.
+
+0.9.16 (Russell, 2 Dec 2026): answer 2 is taken back. "For vocals or any instruments, it cannot use Windows processing
+at all... the microphone always uses raw sound." With Windows' processing on, a built-in microphone's held notes were
+cut by its noise reduction, and pitch correction sounded choppy on what was left. Every microphone, built in or not,
+is now always asked for raw sound; the Raw microphone sound check box and the settings "raw_built_in" and
+"raw_microphone" are gone (a settings file that still has them is read as before and they are ignored). The level
+above is what makes a quiet built-in microphone loud enough. When raw sound cannot be had, Musician Forge still
+records and says so, once for each microphone each time it runs: no_raw_words below (his answer: "Record and say so").
 """
 
 import math
@@ -79,15 +87,29 @@ def remember_level(settings, mic_key, db):
     return db
 
 
-def raw_for(audio_settings, built_in):
-    """Whether to ask Windows for raw sound from this kind of microphone."""
-    if built_in:
-        return bool(audio_settings.get("raw_built_in", False))
-    return bool(audio_settings.get("raw_microphone", True))
+NO_RAW_DRIVER = ("Raw sound is not available with the {} audio driver, so Windows may be processing this microphone's "
+                 "sound, and its noise reduction can cut held notes. For raw sound, choose Windows WASAPI as the "
+                 "audio driver in Options, Audio settings.")
+NO_RAW_DEVICE = ("This microphone could not give raw sound, so Windows may be processing its sound, and its noise "
+                 "reduction can cut held notes. To turn that off: Windows Settings, System, Sound, the microphone "
+                 "under Input, then set Audio enhancements to Off.")
 
 
-def set_raw_for(audio_settings, built_in, raw):
-    audio_settings["raw_built_in" if built_in else "raw_microphone"] = bool(raw)
+def driver_gives_raw(host_api):
+    """Whether an audio driver can be asked for raw sound at all: only WASAPI can."""
+    return "WASAPI" in str(host_api or "")
+
+
+def no_raw_words(mic):
+    """What to say when the microphone that was just opened records without raw sound (0.9.16), or "" when it was
+    asked for raw sound (or says nothing about it: an older stand-in)."""
+    missing = getattr(mic, "raw_missing", "")
+    if not missing:
+        return ""
+    if missing == "driver":
+        api = str(getattr(mic, "raw_missing_api", "") or "chosen").replace("Windows ", "")
+        return NO_RAW_DRIVER.format(api)
+    return NO_RAW_DEVICE
 
 
 def suggested_level(loudest):
@@ -120,8 +142,8 @@ def level_words(loudest, db):
 
 def configure_input(mic, settings, host_api=None, device_name=None, built_in=None):
     """Point the microphone (audio.AudioInput) at a device with everything this module decides: whether it is built
-    in, raw sound for its kind, and its level. host_api and device_name default to the saved ones. Returns whether it
-    is built in."""
+    in, and its level (every microphone is asked for raw sound, 0.9.16). host_api and device_name default to the
+    saved ones. Returns whether it is built in."""
     audio_settings = settings["audio"]
     host_api = audio_settings["host_api"] if host_api is None else host_api
     device_name = audio_settings["input_device"] if device_name is None else device_name
@@ -129,8 +151,7 @@ def configure_input(mic, settings, host_api=None, device_name=None, built_in=Non
         built_in = is_built_in(host_api, device_name)
     name = resolve_name(host_api, device_name)
     db = saved_level(settings, key(host_api, name)) or 0
-    configure(mic, host_api, device_name, audio_settings["block_frames"], raw_for(audio_settings, built_in), db,
-              built_in)
+    configure(mic, host_api, device_name, audio_settings["block_frames"], True, db, built_in)
     return built_in
 
 

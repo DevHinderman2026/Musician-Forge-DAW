@@ -94,6 +94,8 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         self.low_latency_factory = None
         self._low_latency = None     # the running low-latency monitor, while recording
         self._low_latency_said = False
+        self._no_raw_said = set()        # microphones already said to record without raw sound (0.9.16)
+        self._kept_aside = []            # why a take could not go into the project's Recordings folder (0.9.16)
         self._audio_cache = {}       # recording's full path -> its audio
         self._missing_audio = set()
         self._scratch = set()        # recordings made before the project was ever saved
@@ -1976,6 +1978,7 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         self._chunks_at_start = self.audio_input.chunks
         self._start_monitoring(track)
         self._tell_built_in_once()
+        self._tell_no_raw_once()
         return True
 
     BUILT_IN_WORDS = ("Recording with the computer's built-in microphone. If it sounds quiet, Options, Audio settings, "
@@ -1996,6 +1999,22 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         settings.save()
         self.announce(self.BUILT_IN_WORDS, interrupt=False)
 
+    def _tell_no_raw_once(self):
+        """Every microphone is asked for raw sound (0.9.16). When the one just opened records without it (an audio
+        driver that cannot ask, or a sound card that refuses), the take is recorded all the same and Musician Forge
+        says so (Russell, 2 Dec 2026: "Record and say so"): once for each microphone each time Musician Forge runs,
+        after whatever is being said."""
+        mic = self.audio_input
+        words = micsetup.no_raw_words(mic) if mic is not None else ""
+        if not words:
+            return
+        name = str(getattr(mic, "description", ""))
+        if name in self._no_raw_said:
+            return
+        self._no_raw_said.add(name)
+        log.info("Recording without raw sound: %s", name)
+        self.announce(words, interrupt=False)
+
     def _start_monitoring(self, track):
         """Hear the microphone while recording, when the track asks for it: the low-latency way when Audio
         settings turn it on and Windows allows it (0.9.1), otherwise through the engine (with the track's effects).
@@ -2013,13 +2032,12 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
             left, right = (0.0, 0.0) if track.mute else track_gains("audio", track.volume, track.pan)
             master = self.engine.master_gain
             mic = self.audio_input
-            built_in = bool(getattr(mic, "built_in", False))
-            # (0.9.15) raw sound for this kind of microphone, and its own level, as recording has them
+            # raw sound, as recording has it (always, 0.9.16), and the microphone's own level (0.9.15)
             level = float(getattr(mic, "gain", 1.0) or 1.0)
             try:
                 monitor = self.low_latency_factory(output_name=audio.get("device_name", ""),
                                                    input_name=audio.get("input_device", ""),
-                                                   raw=micsetup.raw_for(audio, built_in), stereo=track.stereo,
+                                                   raw=True, stereo=track.stereo,
                                                    gains=(left * master * level, right * master * level))
                 description = monitor.start()
             except (lowlatency.Unavailable, OSError) as exc:
@@ -2102,7 +2120,16 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
             return
         whole = loop[1] - loop[0] if loop is not None else None
         complete = [whole is None or len(data) >= whole - 2 for _start, data in pieces]
-        files = [self._save_recording(data) for _start, data in pieces]
+        self._kept_aside = []
+        try:
+            files = [self._save_recording(data) for _start, data in pieces]
+        except OSError as exc:
+            # (0.9.16) nowhere would take the recording's file: said, not only logged (until now the take vanished
+            # without a word, and the screen reader said nothing at all)
+            log.exception("A recording could not be saved")
+            self.announce("The recording could not be saved, so this take is lost: {}. Check that the disk has room, "
+                          "then record again.".format(exc.strerror or exc), interrupt=False)
+            return
         tl = self.song.timeline
         short_passes = []   # (region, its take index) of last passes cut short: kept, not played
         layered = {}        # region recorded over again -> how many takes it had before
@@ -2157,6 +2184,13 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
                     arrange.grow_section_to(self.song, take["section"], last_end, loops_placed=carried)
                 loop_notes = carried.written
                 loops_cut += carried.recordings
+        if self._kept_aside:
+            # always said: the take is safe, but not where the project's other recordings are
+            self.announce("The project's Recordings folder could not take the recording ({}), so it is kept with "
+                          "Musician Forge's own files for now. Save the project to copy it into the project; if "
+                          "saving fails too, use Save project as, in another folder.".format(self._kept_aside[0]),
+                          interrupt=False)
+            self._kept_aside = []
         warning = audiotracks.recording_warning(audio)
         if warning:
             self.announce(warning, interrupt=False)  # always said: something needs attention
@@ -2199,10 +2233,29 @@ class Session(MusicMixin, AutomationMixin, NudgeMixin):
         it will once the project is opened again from its file. Until now it was kept as it was made, a tiny step away
         from its file, and pitch correction turned that into a difference that is heard (a take sounded up to 0.012
         different after Save and Open; the random-edit tester, 26 Oct 2026). The file is written as before."""
-        path = self._new_recording_path(stem)
-        wavfile.write_wav(path, data, AUDIO_RATE, 24)
+        aside = False
+        try:
+            path = self._new_recording_path(stem)
+            wavfile.write_wav(path, data, AUDIO_RATE, 24)
+        except OSError as exc:
+            # (0.9.16) The project's Recordings folder would not take the file: a full disk, a OneDrive folder that is
+            # not there for a moment, a path Windows refuses. Until now the take was lost without a word: the error
+            # went to the log only (the review of 2 Dec 2026). Now it is kept in Musician Forge's own recordings
+            # folder instead, where the recordings of a project not saved yet wait: saving the project copies it into
+            # the project (_gather_audio), and _finish_audio_recording says so. When Musician Forge's own folder is
+            # where it failed, there is nowhere else: the error goes on, and the take is said to be lost.
+            if not self.path:
+                raise
+            log.warning("The project's Recordings folder would not take a recording (%s): keeping it in %s", exc,
+                        self.recordings_dir)
+            os.makedirs(self.recordings_dir, exist_ok=True)
+            path = audiotracks.unique_path(self.recordings_dir,
+                                           stem or "Recording {}".format(time.strftime("%Y-%m-%d %H-%M-%S")))
+            wavfile.write_wav(path, data, AUDIO_RATE, 24)
+            self._kept_aside.append(str(exc.strerror or exc))
+            aside = True
         self._audio_cache[os.path.normpath(path)] = wavfile.as_saved_24bit(data)
-        if not self.path:
+        if aside or not self.path:
             self._scratch.add(os.path.normpath(path))
         log.info("Saved recording: %s (%.1f seconds)", path, len(data) / float(AUDIO_RATE))
         return os.path.normpath(path)

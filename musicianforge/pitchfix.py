@@ -32,6 +32,24 @@ noisy voice fell by 18 percent) and lost up to 1.8 dB between 2 and 6 kHz. Now:
 - slices are one cycle long with short crossfades, instead of two cycles crossfaded all the way:
   long crossfades mix two slices a little out of step, which cancels high frequencies like a
   comb filter (6.5 dB lost between 4 and 8 kHz on a sung "ah" with background noise; now 0.4).
+
+Not choppy (0.9.16; Russell, 2 Dec 2026: "the pitch correction sounds a bit choppy"). His recordings
+that night had gone through Windows' noise reduction (0.9.16 makes every microphone raw: audio.py),
+but three things here chopped a corrected note up as well, whatever the microphone:
+- the note was chosen afresh for every reading, 188 times a second. A singer a third of a semitone
+  sharp of B in C major, with an ordinary vibrato, crosses the halfway point to C several times a
+  second, and the correction pulled to B, then C, then B (measured on a pretend singer: 13 changes
+  of mind in 1.2 seconds, and the corrected pitch swinging by up to 70 cents). Now a note is chosen
+  from the steady pitch around each moment (target_notes below), and kept until the singer has
+  clearly moved to another: the vibrato is still heard, on one note;
+- one missed reading inside a note (a breath of noise, a dip in level: what noise reduction leaves
+  everywhere) sent the note back to where it was sung, to glide to the note again. A gap of up to
+  21 ms inside a note is now read across (bridge_gaps);
+- after every consonant the correction started again from nothing, so with a slow Speed each
+  syllable slid into tune. After a short gap (up to 117 ms) it now carries on from where it was,
+  though never further than the new syllable needs, and never the other way (corrections).
+Where none of this happens (no gap in the readings, no note near a halfway point), every frame is
+moved exactly as before, and the corrected sound is the same sample for sample.
 """
 
 import math
@@ -50,6 +68,12 @@ MOVED = 0.01              # semitones: a correction smaller than this leaves the
 CROSSFADE = 0.010         # seconds of crossfade where processing starts and stops
 OCTAVE_WINDOW = 7         # frames on each side that a pitch reading is checked against
 TAPER = 0.2               # the crossfade between slices, as a share of a cycle
+BRIDGE_FRAMES = 4         # a gap in the pitch readings this short (21 ms), inside a note, is read across (0.9.16)
+BRIDGE_SEMITONES = 1.0    # ... when the pitch after the gap is within this of the pitch before it
+HOLD_FRAMES = 22          # after a gap this short (117 ms: a consonant) the correction carries on; longer, it starts afresh
+NOTE_WINDOW = 16          # frames each side that the steady pitch is taken over (33 frames, 176 ms: a turn of a vibrato)
+NOTE_STICK = 0.2          # semitones nearer another note the steady pitch must be before the note changes
+NOTE_FAR = 0.9            # a quick note this much nearer its own note than the held one is pulled to its own
 
 
 def detect_pitch(mono, sample_rate):
@@ -131,6 +155,31 @@ def repair_octaves(pitches):
     return pitches
 
 
+def bridge_gaps(pitches):
+    """Short gaps in the pitch readings, inside a note, read across (0.9.16): up to BRIDGE_FRAMES frames with no
+    clear pitch, between two readings within BRIDGE_SEMITONES of each other, get the pitches in between (a straight
+    line in semitones). One missed reading inside a note no longer cuts the note in two: until now the correction
+    let go there and started again, and the note was heard dropping back to where it was sung."""
+    pitches = np.asarray(pitches, dtype=np.float64).copy()
+    count = len(pitches)
+    i = 0
+    while i < count:
+        if pitches[i] > 0:
+            i += 1
+            continue
+        j = i
+        while j < count and pitches[j] <= 0:
+            j += 1
+        if 0 < i and j < count and j - i <= BRIDGE_FRAMES:
+            before, after = float(pitches[i - 1]), float(pitches[j])
+            step = math.log2(after / before)
+            if abs(12.0 * step) <= BRIDGE_SEMITONES:
+                for k in range(i, j):
+                    pitches[k] = before * 2.0 ** (step * (k - i + 1) / (j - i + 1))
+        i = j
+    return pitches
+
+
 def dead_zone(deviation):
     """How much of a deviation (semitones) to correct: none under 8 cents, all of it from 16 cents."""
     size = abs(deviation)
@@ -159,26 +208,93 @@ def nearest_allowed(midi, pitch_classes):
     return best
 
 
+def _median(values):
+    """The middle of some numbers (the mean of the two middle ones when their count is even)."""
+    ordered = sorted(values)
+    half = len(ordered) // 2
+    return ordered[half] if len(ordered) % 2 else 0.5 * (ordered[half - 1] + ordered[half])
+
+
+def target_notes(midi, voiced, centres, allowed_at):
+    """The note (a whole MIDI number) each frame with a clear pitch is pulled to (0.9.16); 0 where there is none.
+
+    Until now each frame went to the note nearest its own pitch. A voice between two allowed notes, with an ordinary
+    vibrato, crosses the halfway point several times a second, and the correction changed its mind each time (Russell,
+    2 Dec 2026: "the pitch correction sounds a bit choppy"). Now:
+    - the note is chosen from the steady pitch: the middle one of the readings NOTE_WINDOW frames each side, within
+      the same stretch of sound (a turn of a vibrato evens out; a step to another note is seen where it happens). At
+      the start and the end of a stretch the readings are its first or last ones, as many, so a note is judged by
+      where it settles, not by the scoop into it;
+    - a note once chosen is kept until the steady pitch is nearer another note by NOTE_STICK, so a voice sitting on
+      the halfway point stays on one note. It is kept across a short gap too (HOLD_FRAMES: a consonant);
+    - a quick note the steady pitch does not see (an ornament shorter than half the window) still goes to its own
+      note when it is clearly that note: nearer it than the held one by NOTE_FAR."""
+    count = len(midi)
+    notes = [0] * count
+    held = None
+    gap = HOLD_FRAMES + 1                  # frames since the last one with a pitch
+    i = 0
+    while i < count:
+        if not voiced[i]:
+            gap += 1
+            i += 1
+            continue
+        j = i
+        while j < count and voiced[j]:
+            j += 1
+        if gap > HOLD_FRAMES:
+            held = None                    # after a real silence the note is chosen afresh
+        whole = 2 * NOTE_WINDOW + 1
+        for k in range(i, j):
+            first = max(i, min(k - NOTE_WINDOW, j - whole))
+            steady = _median(midi[first:min(j, first + whole)])
+            classes = allowed_at(int(centres[k]))
+            near = nearest_allowed(steady, classes)
+            if held is None or held % 12 not in classes:
+                held = near
+            elif near != held and abs(steady - near) + NOTE_STICK < abs(steady - held):
+                held = near
+            own = nearest_allowed(midi[k], classes)
+            if own != held and abs(midi[k] - own) + NOTE_FAR < abs(midi[k] - held):
+                notes[k] = own
+            else:
+                notes[k] = held
+        gap = 0
+        i = j
+    return notes
+
+
 def corrections(pitches, centres, sample_rate, speed_ms, strength, allowed_at):
-    """How many semitones to move each frame. allowed_at(sample) gives the allowed pitch classes."""
+    """How many semitones to move each frame. allowed_at(sample) gives the allowed pitch classes.
+
+    Each frame is pulled to its note (target_notes), gliding there at the chosen speed. After a short gap (a
+    consonant: up to HOLD_FRAMES frames without a pitch) the glide carries on from where it was (0.9.16), but never
+    further than the new sound needs and never the other way; until now every syllable started again from the pitch
+    as sung. After a longer silence it starts from the pitch as sung, as before."""
     count = len(pitches)
     result = np.zeros(count)
     alpha = 0.0 if speed_ms <= 0 else math.exp(-HOP / (speed_ms / 1000.0 * sample_rate))
+    voiced = [bool(p > 0) for p in pitches]
+    midi = [float(hz_to_midi(p)) if on else 0.0 for p, on in zip(pitches, voiced)]
+    notes = target_notes(midi, voiced, centres, allowed_at)
     current = 0.0
-    voiced_before = False
+    gap = HOLD_FRAMES + 1                  # frames since the last one with a pitch
     for i in range(count):
-        if pitches[i] <= 0:
-            current = 0.0 if not voiced_before else current * 0.5
-            voiced_before = False
-            result[i] = 0.0
+        if not voiced[i]:
+            gap += 1
             continue
-        midi = float(hz_to_midi(pitches[i]))
-        target = dead_zone(nearest_allowed(midi, allowed_at(int(centres[i]))) - midi)
-        if not voiced_before:
-            current = target if alpha == 0.0 else target * (1.0 - alpha) + 0.0 * alpha
+        target = dead_zone(notes[i] - midi[i])
+        if gap:                            # the first frame after a gap
+            start = 0.0
+            if gap <= HOLD_FRAMES:
+                if current > 0.0 and target > 0.0:
+                    start = min(current, target)
+                elif current < 0.0 and target < 0.0:
+                    start = max(current, target)
+            current = alpha * start + (1.0 - alpha) * target
         else:
             current = alpha * current + (1.0 - alpha) * target
-        voiced_before = True
+        gap = 0
         result[i] = current * strength
     return result
 
@@ -335,7 +451,7 @@ def correct(audio, sample_rate, params, allowed_at):
             return _allowed
 
     pitches, centres = detect_pitch(audio.mean(axis=1), sample_rate)
-    pitches = repair_octaves(pitches)
+    pitches = bridge_gaps(repair_octaves(pitches))
     shifts = corrections(pitches, centres, sample_rate, float(params.get("speed", 60)),
                          float(params.get("strength", 100)) / 100.0, allowed_at)
     mix = processing_mix(shifts, pitches, centres, len(audio), sample_rate)

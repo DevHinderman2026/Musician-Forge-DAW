@@ -1552,6 +1552,21 @@ def remember_offset(settings, key, ms):
     settings["microphone_offsets"] = [[key, int(ms)]] + pairs[:19]
 
 
+def microphone_kind_words(built_in, host_api):
+    """What Audio settings says of the chosen microphone ("This microphone"): which kind it is, that it records raw
+    sound (every microphone does, 0.9.16), and when the chosen audio driver cannot give raw sound."""
+    if built_in:
+        words = ("The computer's built-in microphone. It records raw sound, without Windows' noise reduction, so "
+                 "held notes are not cut. Raw sound can be quiet: Set the microphone level makes it louder.")
+    else:
+        words = ("A microphone of its own (not built into the computer). It records raw sound, without Windows' "
+                 "noise reduction, so held notes and instruments are not cut.")
+    if not micsetup.driver_gives_raw(host_api):
+        words += (" The {} audio driver cannot give raw sound, so Windows may still process it: choose Windows "
+                  "WASAPI as the audio driver for raw sound.".format(str(host_api).replace("Windows ", "")))
+    return words
+
+
 class AudioSettingsDialog(wx.Dialog):
     BLOCKS = [128, 256, 512, 1024]
 
@@ -1568,9 +1583,10 @@ class AudioSettingsDialog(wx.Dialog):
         calls done(words, decibels or None). is_built_in(host_api, device_name): whether the chosen microphone is the
         computer's own; resolve_name(host_api, device_name): its own name ("" for the Windows default's).
 
-        The Raw microphone sound check box and the Microphone level take effect at once (so the test and the
-        measurement use them); the project window puts them back if the window is cancelled. Raw sound is set for
-        the kind of microphone chosen: built-in ones (settings "raw_built_in") or the rest ("raw_microphone")."""
+        The Microphone level takes effect at once (so the test and the measurement use it); the project window puts
+        it back if the window is cancelled. There is no Raw microphone sound check box any more (0.9.16; Russell,
+        2 Dec 2026: "the microphone always uses raw sound"): every microphone is asked for raw sound, and "This
+        microphone" says so, and says when the chosen audio driver cannot give it."""
         super().__init__(parent, title="Audio settings")
         self.settings = settings
         self.outputs = outputs or [("Windows WASAPI", [])]
@@ -1593,10 +1609,7 @@ class AudioSettingsDialog(wx.Dialog):
         # 0.9.15: what kind of microphone it is, in words (Russell, 16 Nov 2026: Musician Forge recognizes the
         # computer's built-in microphone), its own level, and a button that sets the level while you sing
         self.mic_kind = form.add("This microphone", text_ctrl, value="", style=wx.TE_READONLY | wx.TE_MULTILINE,
-                                 size=(-1, 50))
-        self.raw_check = wx.CheckBox(self, label="Raw microphone sound for this microphone: Windows noise reduction "
-                                                 "and other processing off (best for instruments; WASAPI only)")
-        form.add_wide(self.raw_check)
+                                 size=(-1, 60))
         low, high = micsetup.MICROPHONE_LEVEL_RANGE
         self.level = form.add("Microphone level in dB (0 is as Windows sends it, up to {} louder)".format(high),
                               slider_ctrl, value=0, min_value=low, max_value=high)
@@ -1641,7 +1654,6 @@ class AudioSettingsDialog(wx.Dialog):
         self.api.Bind(wx.EVT_CHOICE, lambda e: self._fill_devices("", ""))
         self.device.Bind(wx.EVT_CHOICE, lambda e: self._devices_changed())
         self.microphone.Bind(wx.EVT_CHOICE, lambda e: self._devices_changed())
-        self.raw_check.Bind(wx.EVT_CHECKBOX, lambda e: self._raw_changed())
         self.level.Bind(wx.EVT_SLIDER, lambda e: self._level_changed())
         self.level_button.Bind(wx.EVT_BUTTON, lambda e: self.run_level())
         self.test_button.Bind(wx.EVT_BUTTON, lambda e: self.run_test())
@@ -1688,21 +1700,14 @@ class AudioSettingsDialog(wx.Dialog):
         return micsetup.key(api, self.resolve_name(api, self.chosen_microphone()))
 
     def _microphone_changed(self):
-        """Another microphone (or driver): say what kind it is, and show its raw sound and its level (0.9.15)."""
+        """Another microphone (or driver): say what kind it is, and show its level (0.9.15). Every microphone
+        records raw sound (0.9.16), and the words say so, and say when the chosen audio driver cannot give it."""
         api = self.api.GetStringSelection()
         try:
             self._built_in = bool(self.is_built_in(api, self.chosen_microphone()))
         except Exception:  # noqa: BLE001 - not known: treated as a microphone of its own
             self._built_in = False
-        raw = micsetup.raw_for(self.settings["audio"], self._built_in)
-        if self.raw_check.GetValue() != raw:
-            self.raw_check.SetValue(raw)
-        if self._built_in:
-            words = ("The computer's built-in microphone. Windows' processing is on for it unless Raw microphone "
-                     "sound is checked: that makes a built-in microphone louder and clearer for singing.")
-        else:
-            words = ("A microphone of its own (not built into the computer). Raw microphone sound keeps held notes "
-                     "and instruments from being cut by Windows' noise reduction.")
+        words = microphone_kind_words(self._built_in, api)
         if self.mic_kind.GetValue() != words:
             self.mic_kind.SetValue(words)
         level = micsetup.saved_level(self.settings, self.microphone_key()) or 0
@@ -1778,12 +1783,6 @@ class AudioSettingsDialog(wx.Dialog):
         if showing != value:
             self.mic_offset.SetValue(value)
         self._shown_offset, self._offset_source = value, source
-
-    def _raw_changed(self):
-        micsetup.set_raw_for(self.settings["audio"], self._built_in, self.raw_check.GetValue())
-        self.measure_result.SetValue("Raw microphone sound is {}. Test the microphone, and measure the recording "
-                                     "delay again: Windows' processing takes time of its own.".format(
-                                         "on" if self.raw_check.GetValue() else "off"))
 
     def run_test(self):
         if self.test_microphone is None:
@@ -1866,7 +1865,6 @@ class AudioSettingsDialog(wx.Dialog):
         audio["device_name"] = self.chosen_output()
         audio["input_device"] = self.chosen_microphone()
         audio["block_frames"] = self.BLOCKS[self.block.GetSelection()]
-        micsetup.set_raw_for(audio, self._built_in, self.raw_check.GetValue())
         audio["low_latency_monitoring"] = self.low_latency.GetValue()
         audio["safety_limiter"] = self.limiter_check.GetValue()
         key = self.microphone_key()

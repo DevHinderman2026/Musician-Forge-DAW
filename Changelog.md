@@ -1,5 +1,49 @@
 # Musician Forge release notes
 
+## 0.9.16 (3 December 2026, in testing)
+
+To install this version: if 0.9.15 or any earlier version is on your computer, remove it first (run Remove Musician
+Forge in its folder; your projects in Documents, Musician Forge Songs, are kept), then follow the steps under
+Installing this version in 0.9.14, below, with this version's zip file.
+
+After installing, if you record with the computer's own microphone: open Options, Audio settings and press Set the
+microphone level again, because raw sound is quieter than the sound 0.9.15 recorded. If you measured the recording
+delay with a built-in microphone in 0.9.15, measure it again as well (Options, Measure the recording delay).
+
+### New features and improvements
+
+- Every microphone always records raw sound, without Windows' noise reduction or other processing, for voices and
+  for instruments. In 0.9.15 a built-in microphone was recorded with Windows' processing on. The Raw microphone sound
+  check box is gone from Audio settings: nothing turns raw sound off. "This microphone" says that it records raw
+  sound.
+- Raw sound from a built-in microphone can be quiet. Set the microphone level, in Audio settings, makes it loud
+  enough, with Musician Forge's own Microphone level (up to 30 dB louder).
+- When raw sound cannot be had, Musician Forge still records and says so, once for each microphone each time it
+  runs: before the take, and in the microphone test. That happens with the DirectSound and MME audio drivers (choose
+  Windows WASAPI for raw sound) and with a sound card that refuses it (the words say how to turn Windows' Audio
+  enhancements off). "This microphone" says so too when DirectSound or MME is chosen.
+- Pitch correction keeps a held note on one note. A note is chosen from the steady pitch around each moment, and
+  kept until you have clearly moved to another, so a vibrato is still heard, on one note.
+- Pitch correction carries on across the consonants of the words you sing, instead of starting again at every
+  syllable.
+- Recordings in songs made with earlier versions get the smoother pitch correction too, the next time the song is
+  opened. Notes sung with a pause between them, that stay clear of the halfway point between two notes of the key,
+  sound exactly as before.
+
+### Bug fixes
+
+- A built-in microphone lost held notes, and pitch correction sounded choppy on its recordings: since 0.9.15 it was
+  recorded with Windows' noise reduction on.
+- Pitch correction changed its mind between two notes many times a second when a note was sung between them (a
+  third of a semitone sharp of B in C major, say, with a vibrato): it pulled to one, then the other.
+- One missed pitch reading inside a note (a breath, or a dip in level) sent the note back to where it was sung, to
+  slide into tune again.
+- After every consonant the correction started again from the pitch as sung, so with a slow Speed each syllable slid
+  into tune.
+- A take whose file could not be written (a full disk, or a OneDrive folder that was not there for a moment) was lost
+  without a word. It is now kept with Musician Forge's own files until you save the project, and Musician Forge says
+  so; when nothing can take the file, it says that the take is lost, and why.
+
 ## 0.9.15 (17 November 2026, in testing)
 
 To install this version: if 0.9.14 or any earlier version is on your computer, remove it first (run Remove Musician

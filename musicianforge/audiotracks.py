@@ -153,8 +153,7 @@ def describe_level(peak, frames_heard, sample_rate=AUDIO_RATE, quiet=None):
                  "sound card seems to be removing background noise, which can also cut held notes. To turn it "
                  "off: Windows Settings, System, Sound, choose the microphone under Input, then set Audio "
                  "enhancements to Off (on Windows 10: Sound Control Panel, Recording, the microphone's "
-                 "Properties, Advanced or Enhancements, then Disable all enhancements). Keep Raw microphone "
-                 "sound on in Audio settings.".format(peak_db(quiet)))
+                 "Properties, Advanced or Enhancements, then Disable all enhancements).".format(peak_db(quiet)))
     return text
 
 
